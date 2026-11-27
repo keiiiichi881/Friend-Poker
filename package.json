@@ -1,0 +1,23 @@
+{
+  "name": "friend-poker",
+  "version": "1.0.0",
+  "description": "フレンドと遊べるテキサスホールデム",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/test.js"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.3.0",
+    "pokersolver": "^2.1.4",
+    "socket.io": "^4.8.4"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

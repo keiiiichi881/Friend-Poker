@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#0d1f17">
+<title>フレンドポーカー</title>
+<style>
+  :root {
+    --bg: #0d1f17; --felt: #17583a; --felt2: #0f4029; --rail: #3b2a1c;
+    --text: #f2efe6; --muted: #a9b8ad; --gold: #e8c15a; --red: #d8443a;
+    --panel: rgba(0,0,0,.45);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; padding: 12px 16px;
+    font-weight: 700; color: #111; background: var(--gold); }
+  button:disabled { opacity: .35; cursor: default; }
+  button.ghost { background: rgba(255,255,255,.12); color: var(--text); }
+  button.red { background: var(--red); color: #fff; }
+  input { font: inherit; padding: 12px; border-radius: 10px; border: 1px solid #355; background: #0a1711; color: var(--text); width: 100%; }
+  .hidden { display: none !important; }
+
+  /* ロビー */
+  #lobby { max-width: 420px; margin: 0 auto; padding: 40px 20px; }
+  #lobby h1 { font-size: 28px; margin: 0 0 4px; }
+  #lobby h1 span { color: var(--gold); }
+  #lobby p.sub { color: var(--muted); margin: 0 0 28px; }
+  .box { background: rgba(255,255,255,.05); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+  .box h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+  .row { display: flex; gap: 10px; margin-top: 10px; }
+  .row > * { flex: 1; }
+  label.small { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+  #err { color: #ff8a80; min-height: 20px; margin-top: 8px; }
+
+  /* テーブル */
+  #game { height: 100%; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; white-space: nowrap; padding: 8px 12px; font-size: 13px; color: var(--muted); }
+  header b { color: var(--text); letter-spacing: 2px; }
+  header .sp { flex: 1; }
+  header button { padding: 6px 10px; font-size: 12px; }
+  #tableWrap { flex: 1; position: relative; min-height: 0; }
+  #table { position: absolute; inset: 9% 10% 16%; border-radius: 50%/45%;
+    background: radial-gradient(ellipse at center, var(--felt) 0%, var(--felt2) 100%);
+    border: 10px solid var(--rail); box-shadow: inset 0 0 40px rgba(0,0,0,.5), 0 8px 30px rgba(0,0,0,.5); }
+  #center { position: absolute; left: 50%; top: 47%; transform: translate(-50%,-50%); text-align: center; }
+  #board { display: flex; gap: 5px; justify-content: center; min-height: 62px; }
+  #pot { margin-top: 8px; font-weight: 700; color: var(--gold); font-size: 15px; }
+  #result { margin-top: 6px; font-size: 13px; min-height: 18px; }
+
+  .card { width: 42px; height: 60px; border-radius: 6px; background: #fff; color: #111;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 17px; line-height: 1; box-shadow: 0 2px 4px rgba(0,0,0,.4); }
+  .card .s { font-size: 18px; }
+  .card.red { color: #c62828; }
+  .card.back { background: repeating-linear-gradient(45deg, #8b2332 0 5px, #a8303f 5px 10px); border: 2px solid #fff; }
+  .card.sm { width: 30px; height: 43px; font-size: 13px; }
+  .card.sm .s { font-size: 13px; }
+
+  .seat { position: absolute; transform: translate(-50%,-50%); text-align: center; width: 104px; }
+  .seat .cards { display: flex; gap: 3px; justify-content: center; height: 45px; margin-bottom: -8px; position: relative; z-index: 1; }
+  .seat .plate { background: var(--panel); border: 2px solid transparent; border-radius: 12px; padding: 6px 4px 5px; position: relative; }
+  .seat.turn .plate { border-color: var(--gold); box-shadow: 0 0 14px rgba(232,193,90,.6); }
+  .seat.folded { opacity: .45; }
+  .seat.off .name::after { content: " (切断)"; color: #ff8a80; font-size: 10px; }
+  .seat .name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seat .chips { font-weight: 700; font-size: 14px; color: var(--gold); }
+  .seat .tag { font-size: 10px; color: var(--muted); min-height: 12px; }
+  .seat .bet { position: absolute; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.6);
+    border-radius: 10px; padding: 2px 8px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .seat .btn-d { position: absolute; top: -6px; right: -4px; background: #fff; color: #111; width: 20px; height: 20px;
+    border-radius: 50%; font-size: 11px; font-weight: 800; line-height: 20px; z-index: 2; }
+  .seat .timer { height: 3px; background: var(--gold); border-radius: 2px; margin-top: 3px; transition: width .25s linear; }
+  .seat.empty .plate { background: rgba(0,0,0,.18); color: var(--muted); font-size: 11px; padding: 10px 4px; }
+
+  #me { display: flex; align-items: center; gap: 10px; justify-content: center; padding: 4px 12px; min-height: 70px; }
+  #me .card { width: 50px; height: 72px; font-size: 21px; }
+  #me .card .s { font-size: 22px; }
+  #meInfo { font-size: 13px; color: var(--muted); }
+
+  #actions { padding: 8px 10px 14px; background: rgba(0,0,0,.3); }
+  #actions .row { margin-top: 0; }
+  #raiseBox { margin-bottom: 8px; display: flex; gap: 6px; align-items: center; }
+  #raiseBox input[type=range] { flex: 1; padding: 0; accent-color: var(--gold); }
+  #raiseBox input[type=number] { width: 90px; flex: none; padding: 8px; }
+  #raiseBox button { padding: 8px 9px; font-size: 12px; }
+  #waitMsg { text-align: center; color: var(--muted); padding: 12px; font-size: 14px; }
+
+  #logBtn { position: absolute; left: 8px; bottom: 6px; }
+  #log { position: absolute; left: 8px; bottom: 44px; width: 240px; max-height: 50%; overflow: auto;
+    background: rgba(0,0,0,.8); border-radius: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.6; z-index: 5; }
+  #toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); background: #000c; padding: 8px 14px;
+    border-radius: 10px; font-size: 13px; z-index: 10; }
+</style>
+</head>
+<body>
+
+<div id="lobby">
+  <h1>フレンド<span>ポーカー</span></h1>
+  <p class="sub">テキサスホールデム。チップはゲーム内だけの点数です。</p>
+  <div class="box">
+    <label class="small">あなたの名前</label>
+    <input id="name" maxlength="12" placeholder="例: たろう">
+  </div>
+  <div class="box">
+    <h2>部屋に入る</h2>
+    <input id="code" maxlength="5" placeholder="招待コード (5文字)" style="text-transform:uppercase">
+    <div class="row"><button id="joinBtn">参加する</button></div>
+  </div>
+  <div class="box">
+    <h2>新しく部屋を作る</h2>
+    <div class="row">
+      <div><label class="small">初期チップ</label><input id="stack" type="number" value="1000"></div>
+      <div><label class="small">ビッグブラインド</label><input id="bb" type="number" value="20"></div>
+    </div>
+    <div class="row"><button id="createBtn" class="ghost">部屋を作る</button></div>
+  </div>
+  <div id="err"></div>
+</div>
+
+<div id="game" class="hidden">
+  <header>
+    部屋 <b id="roomCode"></b>
+    <span id="blinds"></span>
+    <span class="sp"></span>
+    <button class="ghost" id="inviteBtn">招待</button>
+    <button class="ghost" id="leaveBtn">退出</button>
+  </header>
+  <div id="tableWrap">
+    <div id="table"></div>
+    <div id="center">
+      <div id="board"></div>
+      <div id="pot"></div>
+      <div id="result"></div>
+    </div>
+    <div id="seats"></div>
+    <button class="ghost" id="logBtn" style="padding:6px 10px;font-size:12px">ログ</button>
+    <div id="log" class="hidden"></div>
+  </div>
+  <div id="me"></div>
+  <div id="actions"></div>
+</div>
+<div id="toast" class="hidden"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+let playerId = store.get("pid");
+if (!playerId) { playerId = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set("pid", playerId); }
+$("name").value = store.get("name") || "";
+
+const socket = io();
+let state = null;
+let room = null;
+
+const params = new URLSearchParams(location.search);
+if (params.get("room")) $("code").value = params.get("room").toUpperCase();
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.remove("hidden");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add("hidden"), 2200);
+}
+function send(ev, data) {
+  return new Promise((res) => socket.emit(ev, data, (r) => { if (r && r.error) toast(r.error); res(r || {}); }));
+}
+function getName() {
+  const n = $("name").value.trim();
+  if (!n) { $("err").textContent = "名前を入力してください"; return null; }
+  store.set("name", n); return n;
+}
+
+$("joinBtn").onclick = async () => {
+  const name = getName(); if (!name) return;
+  const code = $("code").value.trim().toUpperCase();
+  if (!code) { $("err").textContent = "招待コードを入力してください"; return; }
+  const r = await send("join", { code, name, playerId });
+  if (r.error) $("err").textContent = r.error; else enterRoom(r.code);
+};
+$("createBtn").onclick = async () => {
+  const name = getName(); if (!name) return;
+  const r = await send("create", { name, playerId, stack: $("stack").value, bb: $("bb").value });
+  if (r.error) $("err").textContent = r.error; else enterRoom(r.code);
+};
+function enterRoom(code) {
+  room = code; store.set("room", code);
+  history.replaceState(null, "", "?room=" + code);
+  $("lobby").classList.add("hidden"); $("game").classList.remove("hidden");
+}
+$("leaveBtn").onclick = async () => {
+  if (!confirm("部屋から退出しますか？")) return;
+  await send("leave");
+  room = null; state = null; store.del("room");
+  history.replaceState(null, "", location.pathname);
+  $("game").classList.add("hidden"); $("lobby").classList.remove("hidden");
+};
+$("inviteBtn").onclick = async () => {
+  const url = location.origin + location.pathname + "?room=" + room;
+  try { await navigator.clipboard.writeText(url); toast("コピーしました: " + url); }
+  catch { prompt("このリンクを送ってください", url); }
+};
+$("logBtn").onclick = () => $("log").classList.toggle("hidden");
+
+// 再接続したら自動で部屋に戻る
+socket.on("connect", async () => {
+  const saved = room || store.get("room");
+  const name = store.get("name");
+  if (saved && name) {
+    const r = await send("join", { code: saved, name, playerId });
+    if (!r.error) enterRoom(r.code);
+    else { store.del("room"); room = null; }
+  }
+});
+
+socket.on("state", (s) => { state = s; render(); });
+
+const SUITS = { s: "♠", h: "♥", d: "♦", c: "♣" };
+function cardHTML(c, cls = "") {
+  if (!c) return `<div class="card back ${cls}"></div>`;
+  const r = c[0] === "T" ? "10" : c[0];
+  const red = c[1] === "h" || c[1] === "d";
+  return `<div class="card ${red ? "red" : ""} ${cls}"><div>${r}</div><div class="s">${SUITS[c[1]]}</div></div>`;
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function seatPos(k, n) {
+  // k=0 が自分(下中央)、時計回りに配置
+  const a = Math.PI / 2 + (k / n) * Math.PI * 2;
+  return { x: 50 + 41 * Math.cos(a), y: 46 + 39 * Math.sin(a) };
+}
+
+function render() {
+  const s = state; if (!s) return;
+  $("roomCode").textContent = s.code;
+  $("blinds").textContent = `ブラインド ${s.sb}/${s.bb}`;
+  $("board").innerHTML = s.board.map((c) => cardHTML(c)).join("");
+  $("pot").textContent = s.pot ? `ポット ${s.pot}` : "";
+  $("result").innerHTML = s.lastResult
+    ? s.lastResult.winners.map((w) => `🏆 ${esc(w.name)} +${w.amount}${w.handName ? "(" + w.handName + ")" : ""}`).join("<br>")
+    : "";
+
+  const n = s.seats.length;
+  const base = s.mySeat >= 0 ? s.mySeat : 0;
+  let html = "";
+  for (let k = 0; k < n; k++) {
+    const i = (base + k) % n;
+    const p = s.seats[i];
+    const pos = seatPos(k, n);
+    if (!p) { html += `<div class="seat empty" style="left:${pos.x}%;top:${pos.y}%"><div class="plate">空席</div></div>`; continue; }
+    const turn = s.toAct === i;
+    const showCards = p.cards && i !== s.mySeat ? p.cards.map((c) => cardHTML(c, "sm")).join("")
+      : p.hasCards && i !== s.mySeat ? cardHTML(null, "sm") + cardHTML(null, "sm") : "";
+    const tag = p.allIn ? "オールイン" : p.folded ? "フォールド" : !p.inHand && s.stage !== "waiting" ? "次から参加" : "";
+    const betTop = pos.y > 50 ? "-34px" : "auto";
+    const betBottom = pos.y > 50 ? "auto" : "-26px";
+    const pct = turn && s.deadline ? Math.max(0, (s.deadline - Date.now()) / 30000 * 100) : 0;
+    html += `<div class="seat ${turn ? "turn" : ""} ${p.folded ? "folded" : ""} ${p.connected ? "" : "off"}"
+        style="left:${pos.x}%;top:${pos.y}%">
+      <div class="cards">${showCards}</div>
+      <div class="plate">
+        ${s.dealer === i ? '<div class="btn-d">D</div>' : ""}
+        <div class="name">${esc(p.name)}${i === s.mySeat ? " (あなた)" : ""}</div>
+        <div class="chips">${p.chips}</div>
+        <div class="tag">${tag}</div>
+        ${turn ? `<div class="timer" data-deadline="${s.deadline}" style="width:${pct}%"></div>` : ""}
+        ${p.bet ? `<div class="bet" style="top:${betTop};bottom:${betBottom}">${p.bet}</div>` : ""}
+      </div>
+    </div>`;
+  }
+  $("seats").innerHTML = html;
+
+  const me = s.mySeat >= 0 ? s.seats[s.mySeat] : null;
+  $("me").innerHTML = me && me.cards && me.cards.length
+    ? me.cards.map((c) => cardHTML(c)).join("") + `<div id="meInfo">${me.folded ? "フォールド済み" : ""}</div>`
+    : `<div id="meInfo">${me ? "" : "観戦中"}</div>`;
+
+  $("log").innerHTML = s.log.map(esc).join("<br>");
+  renderActions(s, me);
+}
+
+function renderActions(s, me) {
+  const box = $("actions");
+  if (s.canStart) {
+    box.innerHTML = `<div class="row"><button id="startBtn">ゲーム開始</button></div>`;
+    $("startBtn").onclick = () => send("start");
+    return;
+  }
+  const betting = ["preflop", "flop", "turn", "river"].includes(s.stage);
+  if (me && me.chips === 0 && !(betting && me.inHand)) {
+    box.innerHTML = `<div class="row"><button id="rebuyBtn">チップを補充 (+${s.stack})</button></div>`;
+    $("rebuyBtn").onclick = () => send("rebuy");
+    return;
+  }
+  const L = s.legal;
+  if (!L) {
+    let msg = "";
+    if (s.stage === "waiting") msg = "2人以上そろうと開始できます。招待リンクを送りましょう";
+    else if (s.stage === "showdown") msg = "まもなく次のハンドが始まります";
+    else if (s.toAct >= 0 && s.seats[s.toAct]) msg = `${esc(s.seats[s.toAct].name)} の番です`;
+    box.innerHTML = `<div id="waitMsg">${msg}</div>`;
+    return;
+  }
+  const betWord = s.currentBet === 0 ? "ベット" : "レイズ";
+  const potAfterCall = s.pot + L.toCall;
+  const clamp = (v) => Math.max(L.minRaiseTo, Math.min(L.maxRaiseTo, Math.round(v)));
+  box.innerHTML = `
+    ${L.canRaise ? `<div id="raiseBox">
+      <input type="range" id="rr" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" step="${s.bb > 1 ? Math.max(1, Math.floor(s.sb)) : 1}" value="${L.minRaiseTo}">
+      <input type="number" id="rn" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" value="${L.minRaiseTo}">
+      <button class="ghost" data-v="${clamp(s.currentBet + potAfterCall / 2)}">½ポット</button>
+      <button class="ghost" data-v="${clamp(s.currentBet + potAfterCall)}">ポット</button>
+    </div>` : ""}
+    <div class="row">
+      <button class="red" id="foldBtn">フォールド</button>
+      <button class="ghost" id="ccBtn">${L.canCheck ? "チェック" : `コール ${L.toCall}`}</button>
+      ${L.canRaise ? `<button id="raiseBtn">${betWord} ${L.minRaiseTo}</button>` : ""}
+    </div>`;
+  $("foldBtn").onclick = () => {
+    if (L.canCheck && !confirm("チェックできますが、フォールドしますか？")) return;
+    send("action", { type: "fold" });
+  };
+  $("ccBtn").onclick = () => send("action", { type: L.canCheck ? "check" : "call" });
+  if (L.canRaise) {
+    const rr = $("rr"), rn = $("rn"), rb = $("raiseBtn");
+    const set = (v) => {
+      v = clamp(Number(v) || L.minRaiseTo);
+      rr.value = v; rn.value = v;
+      rb.textContent = v === L.maxRaiseTo ? `オールイン ${v}` : `${betWord} ${v}`;
+    };
+    rr.oninput = () => set(rr.value);
+    rn.onchange = () => set(rn.value);
+    box.querySelectorAll("#raiseBox button").forEach((b) => (b.onclick = () => set(b.dataset.v)));
+    rb.onclick = () => {
+      const v = clamp(Number(rn.value));
+      send("action", v === L.maxRaiseTo ? { type: "allin" } : { type: "raise", amount: v });
+    };
+    set(L.minRaiseTo);
+  }
+}
+
+// 持ち時間バーを動かす
+setInterval(() => {
+  document.querySelectorAll(".timer").forEach((el) => {
+    const d = Number(el.dataset.deadline);
+    el.style.width = Math.max(0, (d - Date.now()) / 30000 * 100) + "%";
+  });
+}, 250);
+</script>
+</body>
+</html>
