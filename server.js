@@ -7,7 +7,11 @@ const { Table } = require("./game");
 
 function createServer(opts = {}) {
   const app = express();
-  app.use(express.static(path.join(__dirname, "public")));
+  const fs = require("fs");
+  const indexFile = ["public/index.html", "Public/index.html", "index.html", "public/public/index.html"]
+    .map((p) => path.join(__dirname, p)).find((f) => fs.existsSync(f));
+  app.get("/", (req, res) => indexFile ? res.sendFile(indexFile)
+    : res.status(500).send("index.html が見つかりません。サーバーにあるもの: " + fs.readdirSync(__dirname).join(", ")));
   const server = http.createServer(app);
   const io = new Server(server);
   const rooms = new Map(); // code -> { table, sockets: Map(socketId -> playerId), emptySince }
