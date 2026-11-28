@@ -7,6 +7,20 @@ const { Server } = require("socket.io");
 const { Table } = require("./game");
 const { makeStore } = require("./store");
 
+const crypto = require("crypto");
+
+// パスワードは scrypt でハッシュ化して保存(元のパスワードは保存しない)
+function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
+  const hash = crypto.scryptSync(String(password), salt, 32).toString("hex");
+  return { hash, salt };
+}
+function checkPassword(password, user) {
+  const { hash } = hashPassword(password, user.salt);
+  return crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(user.hash, "hex"));
+}
+// 日本時間の日付 (YYYY-MM-DD)
+const jstDay = (t = Date.now()) => new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10);
+
 const STAMPS = ["👍", "😂", "😱", "🔥", "🤔", "👏", "😭", "🙏", "ナイスハンド!", "GG", "早く〜", "やられた…", "オールインだ!", "ナイスフォールド"];
 
 function createServer(opts = {}) {
@@ -52,6 +66,13 @@ function createServer(opts = {}) {
     const room = { table, sockets: new Map(), chat: [], emptySince: 0, saveTimer: null };
     rooms.set(code, room);
     table.onChange = () => { broadcast(code); scheduleSave(code); };
+    // ログインしている人の成績を、ハンドごとに通算成績へ記録
+    table.onHandEnd = (h) => {
+      const day = jstDay();
+      const rows = h.players.filter((p) => p.id.startsWith("u:"))
+        .map((p) => ({ userId: p.id.slice(2), day, net: p.end - p.start, hands: 1 }));
+      if (rows.length) store.addResults(rows).catch((e) => console.error("成績の保存エラー:", e.message));
+    };
     return room;
   }
 
@@ -78,6 +99,8 @@ function createServer(opts = {}) {
 
   io.on("connection", (socket) => {
     let joined = null; // { code, playerId }
+    let user = null;   // ログイン中なら { id, display }
+    let attempts = [];
     let lastChat = 0;
 
     const reply = (cb, data) => typeof cb === "function" && cb(data);
@@ -90,6 +113,79 @@ function createServer(opts = {}) {
       if (!name) throw new Error("名前を入力してください");
       return name;
     };
+
+    // ログインしていれば「u:ログインID」、していなければ端末ごとのID
+    function resolvePlayer(d) {
+      if (user) return { playerId: "u:" + user.id, name: user.display };
+      const pid = String(d.playerId || "");
+      if (!pid) throw new Error("プレイヤーIDがありません");
+      if (pid.startsWith("u:")) throw new Error("ログインし直してください");
+      return { playerId: pid, name: cleanName(d.name) };
+    }
+
+    // ---------- ログイン ----------
+    const ID_RE = /^[a-zA-Z0-9_]{3,16}$/;
+    function limitAttempts() {
+      const now = Date.now();
+      attempts = attempts.filter((t) => now - t < 60000);
+      if (attempts.length >= 10) throw new Error("しばらく待ってからもう一度試してください");
+      attempts.push(now);
+    }
+    async function startSession(u) {
+      const token = crypto.randomBytes(24).toString("hex");
+      await store.createSession(token, u.id);
+      user = { id: u.id, display: u.display };
+      return { token, user };
+    }
+    socket.on("register", guard(async (d) => {
+      limitAttempts();
+      const id = String(d.loginId || "").trim().toLowerCase();
+      if (!ID_RE.test(id)) throw new Error("ログインIDは半角英数字と _ で3〜16文字にしてください");
+      const password = String(d.password || "");
+      if (password.length < 6) throw new Error("パスワードは6文字以上にしてください");
+      const display = cleanName(d.display);
+      await store.createUser({ id, display, ...hashPassword(password) });
+      return startSession({ id, display });
+    }));
+    socket.on("login", guard(async (d) => {
+      limitAttempts();
+      const id = String(d.loginId || "").trim().toLowerCase();
+      const u = await store.getUser(id);
+      if (!u || !checkPassword(String(d.password || ""), u)) throw new Error("ログインIDかパスワードが違います");
+      return startSession(u);
+    }));
+    socket.on("auth", guard(async (d) => {
+      const uid = d.token ? await store.getSession(String(d.token)) : null;
+      const u = uid ? await store.getUser(uid) : null;
+      if (!u) { user = null; return { user: null }; }
+      user = { id: u.id, display: u.display };
+      return { user };
+    }));
+    socket.on("logout", guard(async (d) => {
+      if (d.token) await store.deleteSession(String(d.token));
+      user = null;
+    }));
+    socket.on("rename", guard(async (d) => {
+      if (!user) throw new Error("ログインしていません");
+      const display = cleanName(d.display);
+      await store.setDisplay(user.id, display);
+      user.display = display;
+      // 座っている部屋の名前も変える
+      const pid = "u:" + user.id;
+      for (const [code, room] of rooms) {
+        const i = room.table.findSeat(pid);
+        if (i >= 0) room.table.seats[i].name = display;
+        if (room.table.stats[pid]) room.table.stats[pid].name = display;
+        if (i >= 0) broadcast(code);
+      }
+      if (joined) joined.name = display;
+      return { user };
+    }));
+    socket.on("ranking", guard(async (d) => {
+      const since = d.period === "month" ? jstDay().slice(0, 8) + "01" : null;
+      const list = await store.ranking(since);
+      return { ranking: list.map((r) => ({ display: r.display, net: r.net, hands: r.hands, days: r.days, me: !!user && r.id === user.id })) };
+    }));
 
     // 部屋に入る。初めての人はバイイン額を選ぶまで観戦扱い
     async function enter(code, playerId, name, buyin) {
@@ -124,19 +220,17 @@ function createServer(opts = {}) {
     }
 
     socket.on("create", guard(async (d) => {
-      const name = cleanName(d.name);
-      if (!d.playerId) throw new Error("プレイヤーIDがありません");
+      const { playerId, name } = resolvePlayer(d);
       const table = new Table({ bb: d.bb, game: d.game, buyinMin: d.buyinMin, buyinMax: d.buyinMax, stack: d.buyinMin }, tableOpts);
-      table.hostId = String(d.playerId); // 部屋を作った人がホスト
+      table.hostId = playerId; // 部屋を作った人がホスト
       const code = await makeCode();
       attach(code, table);
-      return enter(code, String(d.playerId), name, d.buyin);
+      return enter(code, playerId, name, d.buyin);
     }));
 
     socket.on("join", guard(async (d) => {
-      const name = cleanName(d.name);
-      if (!d.playerId) throw new Error("プレイヤーIDがありません");
-      return enter(String(d.code || "").trim().toUpperCase(), String(d.playerId), name, d.buyin);
+      const { playerId, name } = resolvePlayer(d);
+      return enter(String(d.code || "").trim().toUpperCase(), playerId, name, d.buyin);
     }));
 
     const withRoom = (fn) => guard(async (d) => {
@@ -158,6 +252,7 @@ function createServer(opts = {}) {
       t.onChange();
     }));
     socket.on("addon", withRoom(({ table }, d) => table.addon(joined.playerId, d.amount)));
+    socket.on("sitout", withRoom(({ table }, d) => table.setSitOut(joined.playerId, !!d.out)));
     socket.on("rit", withRoom(({ table }, d) => table.voteRit(joined.playerId, !!d.yes)));
     socket.on("show", withRoom(({ table }) => table.showCards(joined.playerId)));
     socket.on("settings", withRoom(({ table }, d) => table.updateSettings(joined.playerId, d)));

@@ -1,13 +1,50 @@
-// 部屋とチップの保存先
+// 保存先:部屋とチップ、ユーザー、ログイン情報、通算成績
 // 環境変数 DATABASE_URL (PostgreSQL) があればそこに保存、なければメモリだけ(再起動で消える)
 
 function memoryStore() {
-  const m = new Map();
+  const rooms = new Map();
+  const users = new Map();     // id -> { id, display, hash, salt }
+  const sessions = new Map();  // token -> userId
+  const daily = new Map();     // `${userId}|${day}` -> { userId, day, net, hands }
   return {
     kind: "memory",
-    async load(code) { const v = m.get(code); return v ? JSON.parse(v) : null; },
-    async save(code, data) { m.set(code, JSON.stringify(data)); },
-    async exists(code) { return m.has(code); },
+    async load(code) { const v = rooms.get(code); return v ? JSON.parse(v) : null; },
+    async save(code, data) { rooms.set(code, JSON.stringify(data)); },
+    async exists(code) { return rooms.has(code); },
+
+    async createUser(u) {
+      if (users.has(u.id)) throw new Error("そのIDはもう使われています");
+      users.set(u.id, { ...u });
+    },
+    async getUser(id) { const u = users.get(id); return u ? { ...u } : null; },
+    async setDisplay(id, display) { const u = users.get(id); if (u) u.display = display; },
+    async setPassword(id, hash, salt) { const u = users.get(id); if (u) Object.assign(u, { hash, salt }); },
+    async createSession(token, userId) { sessions.set(token, userId); },
+    async getSession(token) { return sessions.get(token) || null; },
+    async deleteSession(token) { sessions.delete(token); },
+
+    async addResults(rows) {
+      for (const r of rows) {
+        const k = `${r.userId}|${r.day}`;
+        const d = daily.get(k) || { userId: r.userId, day: r.day, net: 0, hands: 0 };
+        d.net += r.net;
+        d.hands += r.hands;
+        daily.set(k, d);
+      }
+    },
+    async ranking(sinceDay) {
+      const agg = new Map();
+      for (const d of daily.values()) {
+        if (sinceDay && d.day < sinceDay) continue;
+        const a = agg.get(d.userId) || { id: d.userId, net: 0, hands: 0, days: 0 };
+        a.net += d.net; a.hands += d.hands; a.days += 1;
+        agg.set(d.userId, a);
+      }
+      return [...agg.values()]
+        .map((a) => ({ ...a, display: (users.get(a.id) || {}).display || a.id }))
+        .filter((a) => a.hands > 0)
+        .sort((x, y) => y.net - x.net);
+    },
   };
 }
 
@@ -25,29 +62,67 @@ function postgresStore(url) {
   const ready = (async () => {
     await pool.query(`CREATE TABLE IF NOT EXISTS poker_rooms (
       code TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
-    // 60日使われていない部屋は削除
+    await pool.query(`CREATE TABLE IF NOT EXISTS poker_users (
+      id TEXT PRIMARY KEY, display TEXT NOT NULL, hash TEXT NOT NULL, salt TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS poker_sessions (
+      token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS poker_user_daily (
+      user_id TEXT NOT NULL, day DATE NOT NULL, net BIGINT NOT NULL DEFAULT 0, hands INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, day))`);
+    // 60日使われていない部屋、180日前のログイン情報は削除
     await pool.query(`DELETE FROM poker_rooms WHERE updated_at < now() - interval '60 days'`);
+    await pool.query(`DELETE FROM poker_sessions WHERE created_at < now() - interval '180 days'`);
   })();
   ready.catch((e) => console.error("DB初期化エラー:", e.message));
+  const q = async (sql, params) => { await ready; return pool.query(sql, params); };
   return {
     kind: "postgres",
     async load(code) {
-      await ready;
-      const r = await pool.query("SELECT data FROM poker_rooms WHERE code = $1", [code]);
+      const r = await q("SELECT data FROM poker_rooms WHERE code = $1", [code]);
       return r.rows[0] ? r.rows[0].data : null;
     },
     async save(code, data) {
-      await ready;
-      await pool.query(
-        `INSERT INTO poker_rooms (code, data, updated_at) VALUES ($1, $2, now())
-         ON CONFLICT (code) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
-        [code, data]
-      );
+      await q(`INSERT INTO poker_rooms (code, data, updated_at) VALUES ($1, $2, now())
+        ON CONFLICT (code) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, [code, data]);
     },
     async exists(code) {
-      await ready;
-      const r = await pool.query("SELECT 1 FROM poker_rooms WHERE code = $1", [code]);
+      const r = await q("SELECT 1 FROM poker_rooms WHERE code = $1", [code]);
       return r.rowCount > 0;
+    },
+
+    async createUser(u) {
+      const r = await q(`INSERT INTO poker_users (id, display, hash, salt) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (id) DO NOTHING`, [u.id, u.display, u.hash, u.salt]);
+      if (r.rowCount === 0) throw new Error("そのIDはもう使われています");
+    },
+    async getUser(id) {
+      const r = await q("SELECT id, display, hash, salt FROM poker_users WHERE id = $1", [id]);
+      return r.rows[0] || null;
+    },
+    async setDisplay(id, display) { await q("UPDATE poker_users SET display = $2 WHERE id = $1", [id, display]); },
+    async setPassword(id, hash, salt) { await q("UPDATE poker_users SET hash = $2, salt = $3 WHERE id = $1", [id, hash, salt]); },
+    async createSession(token, userId) { await q("INSERT INTO poker_sessions (token, user_id) VALUES ($1, $2)", [token, userId]); },
+    async getSession(token) {
+      const r = await q("SELECT user_id FROM poker_sessions WHERE token = $1", [token]);
+      return r.rows[0] ? r.rows[0].user_id : null;
+    },
+    async deleteSession(token) { await q("DELETE FROM poker_sessions WHERE token = $1", [token]); },
+
+    async addResults(rows) {
+      for (const r of rows) {
+        await q(`INSERT INTO poker_user_daily (user_id, day, net, hands) VALUES ($1, $2, $3, $4)
+          ON CONFLICT (user_id, day) DO UPDATE SET net = poker_user_daily.net + EXCLUDED.net,
+          hands = poker_user_daily.hands + EXCLUDED.hands`, [r.userId, r.day, r.net, r.hands]);
+      }
+    },
+    async ranking(sinceDay) {
+      const r = await q(`SELECT d.user_id AS id, COALESCE(u.display, d.user_id) AS display,
+          SUM(d.net)::BIGINT AS net, SUM(d.hands)::INT AS hands, COUNT(*)::INT AS days
+        FROM poker_user_daily d LEFT JOIN poker_users u ON u.id = d.user_id
+        WHERE ($1::DATE IS NULL OR d.day >= $1::DATE)
+        GROUP BY d.user_id, u.display HAVING SUM(d.hands) > 0 ORDER BY net DESC`, [sinceDay || null]);
+      return r.rows.map((x) => ({ ...x, net: Number(x.net) }));
     },
   };
 }
