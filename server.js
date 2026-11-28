@@ -121,7 +121,7 @@ function createServer(opts = {}) {
     socket.on("create", guard(async (d) => {
       const name = cleanName(d.name);
       if (!d.playerId) throw new Error("プレイヤーIDがありません");
-      const table = new Table({ stack: d.stack, bb: d.bb, game: d.game }, tableOpts);
+      const table = new Table({ stack: d.stack, bb: d.bb, game: d.game, addonMin: d.addonMin, addonMax: d.addonMax }, tableOpts);
       const code = await makeCode();
       attach(code, table);
       return enter(code, String(d.playerId), name);
@@ -146,6 +146,7 @@ function createServer(opts = {}) {
     }));
     socket.on("action", withRoom(({ table }, d) => table.act(joined.playerId, d)));
     socket.on("rebuy", withRoom(({ table }) => table.rebuy(joined.playerId)));
+    socket.on("addon", withRoom(({ table }, d) => table.addon(joined.playerId, d.amount)));
     socket.on("rit", withRoom(({ table }, d) => table.voteRit(joined.playerId, !!d.yes)));
     socket.on("show", withRoom(({ table }) => table.showCards(joined.playerId)));
     socket.on("settings", withRoom(({ table }, d) => table.updateSettings(joined.playerId, d)));

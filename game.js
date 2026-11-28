@@ -11,7 +11,7 @@ const GAMES = {
 const ACTION_SECS = [0, 15, 20, 30, 45, 60, 90];
 const LEVEL_MINS = [0, 5, 10, 15, 20, 30, 60];
 const RIT_MODES = { off: "なし", ask: "全員が同意したとき", always: "常に" };
-const DEFAULT_SETTINGS = { game: "nlh", stack: 1000, sb: 10, bb: 20, actionSec: 30, levelMinutes: 0, allowRebuy: true, runItTwice: "ask" };
+const DEFAULT_SETTINGS = { game: "nlh", stack: 1000, sb: 10, bb: 20, actionSec: 30, levelMinutes: 0, allowRebuy: true, runItTwice: "ask", addonMin: null, addonMax: null };
 
 const HAND_NAMES_JA = {
   "Royal Flush": "ロイヤルフラッシュ",
@@ -121,6 +121,12 @@ function normalizeSettings(input = {}, base = DEFAULT_SETTINGS) {
   if (ACTION_SECS.includes(Number(input.actionSec))) s.actionSec = Number(input.actionSec);
   if (LEVEL_MINS.includes(Number(input.levelMinutes))) s.levelMinutes = Number(input.levelMinutes);
   if (input.allowRebuy !== undefined) s.allowRebuy = !!input.allowRebuy;
+  // アドオン: 1回に足せる額の範囲(未設定なら 10BB〜初期チップ)
+  if (input.addonMin !== undefined && input.addonMin !== null && input.addonMin !== "") s.addonMin = pickInt(input.addonMin, 1, 100000000, s.addonMin);
+  if (input.addonMax !== undefined && input.addonMax !== null && input.addonMax !== "") s.addonMax = pickInt(input.addonMax, 1, 100000000, s.addonMax);
+  if (!s.addonMin) s.addonMin = Math.min(s.bb * 10, s.stack);
+  if (!s.addonMax) s.addonMax = s.stack;
+  if (s.addonMax < s.addonMin) s.addonMax = s.addonMin;
   if (input.runItTwice in RIT_MODES) s.runItTwice = input.runItTwice;
   if (!(s.runItTwice in RIT_MODES)) s.runItTwice = "ask";
   return s;
@@ -200,7 +206,7 @@ class Table {
     this.seats[idx] = {
       id: playerId, name, chips, hand: [], bet: 0, totalBet: 0,
       folded: false, allIn: false, acted: false, inHand: false,
-      connected: true, leaving: false,
+      connected: true, leaving: false, pendingAddon: 0, lastAction: null,
     };
     if (!this.hostId) this.hostId = playerId;
     this.addLog(`${name} が着席しました`);
@@ -239,17 +245,40 @@ class Table {
     this.onChange();
   }
 
-  rebuy(playerId) {
+  // アドオン(チップを足す)。ハンド中なら予約して、ハンドが終わったら足す
+  addon(playerId, amount) {
     const i = this.findSeat(playerId);
-    if (i < 0) return;
+    if (i < 0) throw new Error("着席していません");
     const p = this.seats[i];
-    if (!this.settings.allowRebuy) throw new Error("この部屋では補充できません");
-    if (p.inHand && this.isBetting()) throw new Error("ハンド中は補充できません");
-    if (p.chips > 0) throw new Error("チップが0のときだけ補充できます");
-    p.chips = this.settings.stack;
-    this.stats[p.id].bought += p.chips;
-    this.addLog(`${p.name} がチップを補充しました (+${p.chips})`);
+    const st = this.settings;
+    if (!st.allowRebuy) throw new Error("この部屋ではアドオンできません");
+    const amt = Math.floor(Number(amount));
+    if (amt === 0 && p.pendingAddon) {
+      p.pendingAddon = 0;
+      this.addLog(`${p.name} がアドオンの予約を取り消しました`);
+      return this.onChange();
+    }
+    if (!Number.isFinite(amt) || amt < st.addonMin || amt > st.addonMax) {
+      throw new Error(`アドオンは ${st.addonMin}〜${st.addonMax} の間で選んでください`);
+    }
+    if (p.inHand && this.isBetting()) {
+      p.pendingAddon = amt;
+      this.addLog(`${p.name} が +${amt} のアドオンを予約(このハンドの後に追加)`);
+    } else {
+      this.applyAddon(p, amt);
+    }
     this.onChange();
+  }
+
+  applyAddon(p, amt) {
+    p.chips += amt;
+    p.pendingAddon = 0;
+    this.stats[p.id].bought += amt;
+    this.addLog(`${p.name} が ${amt} をアドオン`);
+  }
+
+  rebuy(playerId) {
+    return this.addon(playerId, this.settings.stack >= this.settings.addonMin && this.settings.stack <= this.settings.addonMax ? this.settings.stack : this.settings.addonMax);
   }
 
   // ---------- ホスト操作 ----------
@@ -272,7 +301,8 @@ class Table {
     if (s.stack !== before.stack) changes.push(`補充額 ${s.stack}`);
     if (s.actionSec !== before.actionSec) changes.push(`持ち時間 ${s.actionSec ? s.actionSec + "秒" : "無制限"}`);
     if (s.levelMinutes !== before.levelMinutes) changes.push(`ブラインドアップ ${s.levelMinutes ? s.levelMinutes + "分ごと" : "なし"}`);
-    if (s.allowRebuy !== before.allowRebuy) changes.push(`補充 ${s.allowRebuy ? "あり" : "なし"}`);
+    if (s.allowRebuy !== before.allowRebuy) changes.push(`アドオン ${s.allowRebuy ? "あり" : "なし"}`);
+    if (s.addonMin !== before.addonMin || s.addonMax !== before.addonMax) changes.push(`アドオン ${s.addonMin}〜${s.addonMax}`);
     if (s.runItTwice !== before.runItTwice) changes.push(`ランイットトワイス ${RIT_MODES[s.runItTwice]}`);
     if (changes.length) this.addLog(`設定変更(次のハンドから): ${changes.join("、")}`);
     if (this.isBetting() && s.actionSec !== before.actionSec && this.toAct >= 0) this.startTimer();
@@ -384,7 +414,7 @@ class Table {
     this.lastResult = null;
     for (const p of this.seats) {
       if (!p) continue;
-      Object.assign(p, { hand: [], bet: 0, totalBet: 0, folded: false, allIn: false, acted: false });
+      Object.assign(p, { hand: [], bet: 0, totalBet: 0, folded: false, allIn: false, acted: false, lastAction: null });
       p.inHand = p.chips > 0;
     }
     const inHand = (p) => p.inHand;
@@ -430,6 +460,7 @@ class Table {
     const p = this.seats[i];
     const amt = Math.min(amount, p.chips);
     this.putChips(p, amt);
+    p.lastAction = label;
     this.addLog(`${p.name}: ${label} ${amt}`);
   }
 
@@ -466,16 +497,20 @@ class Table {
     const legal = this.legalActions(i);
     if (!legal) throw new Error("あなたの番ではありません");
     const p = this.seats[i];
+    let label;
 
     if (type === "fold") {
+      label = "フォールド";
       p.folded = true;
       this.addLog(`${p.name}: フォールド`);
     } else if (type === "check") {
       if (!legal.canCheck) throw new Error("チェックできません");
+      label = "チェック";
       this.addLog(`${p.name}: チェック`);
     } else if (type === "call") {
       if (legal.toCall === 0) throw new Error("コールする額がありません");
       this.putChips(p, legal.toCall);
+      label = "コール";
       this.addLog(`${p.name}: コール ${legal.toCall}${p.allIn ? " (オールイン)" : ""}`);
     } else if (type === "raise" || type === "allin") {
       if (!legal.canRaise) throw new Error("レイズできません");
@@ -485,11 +520,13 @@ class Table {
       if (to < legal.minRaiseTo && to !== legal.maxRaiseTo) throw new Error(`最低 ${legal.minRaiseTo} まで上げてください`);
       if (to <= this.currentBet) {
         this.putChips(p, to - p.bet);
+        label = "コール";
         this.addLog(`${p.name}: コール ${to} (オールイン)`);
       } else {
         const raiseBy = to - this.currentBet;
         if (raiseBy >= this.minRaise) this.minRaise = raiseBy;
         const wasBet = this.currentBet === 0;
+        label = wasBet ? "ベット" : "レイズ";
         this.putChips(p, to - p.bet);
         this.currentBet = to;
         for (const o of this.seats) if (o && o !== p) o.acted = false;
@@ -499,6 +536,7 @@ class Table {
       throw new Error("不明なアクションです");
     }
     p.acted = true;
+    p.lastAction = p.allIn && label !== "フォールド" ? "オールイン" : label;
     this.afterAction(i);
     this.onChange();
   }
@@ -534,7 +572,7 @@ class Table {
 
   nextStreet() {
     clearTimeout(this.timer);
-    for (const p of this.seats) if (p) { p.bet = 0; p.acted = false; }
+    for (const p of this.seats) if (p) { p.bet = 0; p.acted = false; if (!p.folded && !p.allIn) p.lastAction = null; }
     this.currentBet = 0;
     this.minRaise = this.bb;
     const order = ["preflop", "flop", "turn", "river"];
@@ -736,6 +774,7 @@ class Table {
       this.history.push(this.cur);
       if (this.history.length > 30) this.history.shift();
     }
+    for (const p of this.seats) if (p && p.pendingAddon) this.applyAddon(p, p.pendingAddon);
     this.scheduleNext();
   }
 
@@ -825,7 +864,7 @@ class Table {
       if (!s) return;
       t.seats[i] = {
         id: s.id, name: s.name, chips: s.chips, hand: [], bet: 0, totalBet: 0,
-        folded: false, allIn: false, acted: false, inHand: false, connected: false, leaving: false,
+        folded: false, allIn: false, acted: false, inHand: false, connected: false, leaving: false, pendingAddon: 0, lastAction: null,
       };
     });
     t.addLog("部屋を復元しました。「ゲーム開始」で再開できます");
@@ -886,6 +925,8 @@ class Table {
         equity: this.equity && this.equity[i] !== undefined ? this.equity[i] : null,
         hasCards: p.inHand && !p.folded && p.hand.length > 0,
         holeCount: p.hand.length,
+        lastAction: p.lastAction,
+        pendingAddon: p.pendingAddon || 0,
       }),
     };
   }
