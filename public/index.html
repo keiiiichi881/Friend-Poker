@@ -237,13 +237,14 @@
       <option value="plo">オマハ (ポットリミット)</option>
     </select>
     <div class="row">
-      <div><label class="small">初期チップ</label><input id="stack" type="number" value="1000"></div>
-      <div><label class="small">ビッグブラインド</label><input id="bb" type="number" value="20"></div>
+      <div><label class="small">バイイン最小</label><input id="buyinMin" type="number" value="1000"></div>
+      <div><label class="small">バイイン最大</label><input id="buyinMax" type="number" value="2000"></div>
     </div>
     <div class="row">
-      <div><label class="small">アドオン下限(1回)</label><input id="addonMin" type="number" placeholder="200"></div>
-      <div><label class="small">アドオン上限(1回)</label><input id="addonMax" type="number" placeholder="1000"></div>
+      <div><label class="small">ビッグブラインド</label><input id="bb" type="number" value="20"></div>
+      <div></div>
     </div>
+    <p class="note">参加した人は、この範囲で自分のバイイン額を選んで座ります。アドオンは持ち点がバイイン最大になるまでできます。</p>
     <div class="row"><button id="createBtn" class="ghost">部屋を作る</button></div>
     <p class="note">細かい設定(持ち時間・ブラインドアップなど)は部屋を作ったあと ⚙️ から変えられます。</p>
   </div>
@@ -374,15 +375,16 @@ $("joinBtn").onclick = async () => {
   const code = $("code").value.trim().toUpperCase();
   if (!code) { $("err").textContent = "招待コードを入力してください"; return; }
   const r = await send("join", { code, name, playerId });
-  if (r.error) $("err").textContent = r.error; else enterRoom(r.code);
+  if (r.error) $("err").textContent = r.error; else enterRoom(r.code, r.needBuyin);
 };
 $("createBtn").onclick = async () => {
   const name = getName(); if (!name) return;
-  const r = await send("create", { name, playerId, stack: $("stack").value, bb: $("bb").value, game: $("gameSel").value, addonMin: $("addonMin").value, addonMax: $("addonMax").value });
-  if (r.error) $("err").textContent = r.error; else enterRoom(r.code);
+  const r = await send("create", { name, playerId, bb: $("bb").value, game: $("gameSel").value, buyinMin: $("buyinMin").value, buyinMax: $("buyinMax").value });
+  if (r.error) $("err").textContent = r.error; else enterRoom(r.code, r.needBuyin);
 };
-function enterRoom(code) {
+function enterRoom(code, needBuyin) {
   room = code; store.set("room", code);
+  if (needBuyin) setTimeout(showBuyin, 150);
   history.replaceState(null, "", "?room=" + code);
   $("lobby").classList.add("hidden"); $("game").classList.remove("hidden");
 }
@@ -408,7 +410,7 @@ socket.on("connect", async () => {
   const name = store.get("name");
   if (saved && name) {
     const r = await send("join", { code: saved, name, playerId });
-    if (!r.error) enterRoom(r.code);
+    if (!r.error) enterRoom(r.code, r.needBuyin && modalKind !== "buyin");
     else { store.del("room"); room = null; }
   }
 });
@@ -526,7 +528,7 @@ function render() {
 
 function renderActions(s, me) {
   const betting = ["preflop", "flop", "turn", "river"].includes(s.stage);
-  const key = JSON.stringify([s.legal, s.canStart, s.canShow, s.stage, s.toAct, s.paused, me && me.chips === 0, s.isHost, s.handNo, s.settings.allowRebuy, s.ritVote, s.runout, me && me.pendingAddon, s.seats.map((p) => p && p.bet)]);
+  const key = JSON.stringify([s.legal, s.canStart, s.canShow, s.stage, s.toAct, s.paused, me && me.chips === 0, s.isHost, s.handNo, s.settings.allowRebuy, s.ritVote, s.runout, me && me.pendingAddon, s.seats.map((p) => p && p.bet), s.needBuyin, s.settings.buyinMin, s.settings.buyinMax]);
   if (key === actionsKey) return;
   actionsKey = key;
   const box = $("actions");
@@ -544,8 +546,9 @@ function renderActions(s, me) {
     return;
   }
   const extra = [];
+  if (s.needBuyin) extra.push(`<button id="sitBtn">💺 着席する(バイイン ${s.settings.buyinMin}〜${s.settings.buyinMax})</button>`);
   if (s.canShow) extra.push(`<button class="ghost" id="showBtn">手札を見せる</button>`);
-  if (me && me.chips === 0 && !(betting && me.inHand) && s.settings.allowRebuy && !me.pendingAddon) extra.push(`<button id="rebuyBtn">💰 アドオンする</button>`);
+  if (me && me.chips === 0 && !(betting && me.inHand) && s.settings.allowRebuy && !me.pendingAddon) extra.push(`<button id="rebuyBtn">💰 バイインし直す</button>`);
   if (s.canStart) extra.push(`<button id="startBtn">${s.paused ? "再開する" : "ゲーム開始"}</button>`);
   if (extra.length) {
     let msg = "";
@@ -553,6 +556,7 @@ function renderActions(s, me) {
     box.innerHTML = msg + `<div class="row">${extra.join("")}</div>`;
     if ($("showBtn")) $("showBtn").onclick = () => send("show");
     if ($("rebuyBtn")) $("rebuyBtn").onclick = showAddon;
+    if ($("sitBtn")) $("sitBtn").onclick = showBuyin;
     if ($("startBtn")) $("startBtn").onclick = () => send("start");
     return;
   }
@@ -733,8 +737,8 @@ function showSettings(refreshOnly) {
       <div class="setRow"><label>ブラインド</label>${st.sb}/${st.bb}${s.level > 1 ? `(現在 ${s.sb}/${s.bb})` : ""}</div>
       <div class="setRow"><label>ブラインドアップ</label>${st.levelMinutes ? st.levelMinutes + "分ごとに2倍" : "なし"}</div>
       <div class="setRow"><label>持ち時間</label>${st.actionSec ? st.actionSec + "秒" : "無制限"}</div>
-      <div class="setRow"><label>初期チップ</label>${st.stack}</div>
-      <div class="setRow"><label>アドオン</label>${st.allowRebuy ? `${st.addonMin}〜${st.addonMax}(1回)` : "なし"}</div>
+      <div class="setRow"><label>バイイン</label>${st.buyinMin}〜${st.buyinMax}</div>
+      <div class="setRow"><label>アドオン</label>${st.allowRebuy ? `あり(持ち点 ${st.buyinMax} まで)` : "なし"}</div>
       <div class="setRow"><label>ランイットトワイス</label>${RIT_LABEL[st.runItTwice]}</div>
       <h4 style="margin:18px 0 4px">プレイヤー</h4>${players}`);
     return;
@@ -747,9 +751,8 @@ function showSettings(refreshOnly) {
     <div class="setRow"><label>SB / BB</label><input id="sSb" type="number" value="${st.sb}"><input id="sBb" type="number" value="${st.bb}"></div>
     <div class="setRow"><label>ブラインドアップ</label><select id="sLv">${opt([0, 5, 10, 15, 20, 30, 60], st.levelMinutes, (v) => v ? v + "分ごとに2倍" : "なし")}</select></div>
     <div class="setRow"><label>持ち時間</label><select id="sAct">${opt([15, 20, 30, 45, 60, 90, 0], st.actionSec, (v) => v ? v + "秒" : "無制限")}</select></div>
-    <div class="setRow"><label>初期チップ</label><input id="sStack" type="number" value="${st.stack}"></div>
-    <div class="setRow"><label>アドオン</label><select id="sRebuy"><option value="1" ${st.allowRebuy ? "selected" : ""}>あり</option><option value="0" ${st.allowRebuy ? "" : "selected"}>なし</option></select></div>
-    <div class="setRow"><label>アドオン下限/上限</label><input id="sAMin" type="number" value="${st.addonMin}"><input id="sAMax" type="number" value="${st.addonMax}"></div>
+    <div class="setRow"><label>バイイン 最小/最大</label><input id="sBMin" type="number" value="${st.buyinMin}"><input id="sBMax" type="number" value="${st.buyinMax}"></div>
+    <div class="setRow"><label>アドオン・買い直し</label><select id="sRebuy"><option value="1" ${st.allowRebuy ? "selected" : ""}>あり(持ち点がバイイン最大まで)</option><option value="0" ${st.allowRebuy ? "" : "selected"}>なし</option></select></div>
     <div class="setRow"><label>ランイットトワイス</label><select id="sRit">${Object.entries(RIT_LABEL).map(([k, v]) => `<option value="${k}" ${st.runItTwice === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
     <div class="row"><button id="sSave">設定を保存</button></div>
     <div class="row"><button class="ghost" id="sPause">${s.paused ? "▶ 再開する" : "⏸ 一時停止(このハンドの後で止める)"}</button></div>
@@ -758,7 +761,7 @@ function showSettings(refreshOnly) {
   $("sSave").onclick = async () => {
     const r = await send("settings", {
       game: $("sGame").value, sb: $("sSb").value, bb: $("sBb").value, levelMinutes: $("sLv").value,
-      actionSec: $("sAct").value, stack: $("sStack").value, allowRebuy: $("sRebuy").value === "1", runItTwice: $("sRit").value, addonMin: $("sAMin").value, addonMax: $("sAMax").value,
+      actionSec: $("sAct").value, buyinMin: $("sBMin").value, buyinMax: $("sBMax").value, allowRebuy: $("sRebuy").value === "1", runItTwice: $("sRit").value,
     });
     if (!r.error) { toast("設定を保存しました"); closeModal(); }
   };
@@ -773,41 +776,76 @@ function showSettings(refreshOnly) {
 }
 $("setBtn").onclick = () => showSettings(false);
 
-// ================= アドオン =================
+// ================= バイイン(着席)とアドオン =================
+// 金額を選ぶ共通の画面
+function amountPicker({ kind, title, note, min, max, start, goLabel, onGo, extraHTML = "" }) {
+  // 真ん中のボタンはきりのいい数字に
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, max - min))) - 1);
+  const mid = Math.min(max, Math.max(min, Math.round((min + max) / 2 / step) * step));
+  openModal(kind, title, `
+    <p class="note">${note}</p>${extraHTML}
+    <div id="raiseBox" style="margin:12px 0">
+      <input type="range" id="aR" min="${min}" max="${max}" value="${start}">
+      <input type="number" id="aN" min="${min}" max="${max}" value="${start}">
+    </div>
+    <div class="row">
+      <button class="ghost" data-a="${min}">最小 ${min}</button>
+      ${max - min > 2 ? `<button class="ghost" data-a="${mid}">${mid}</button>` : ""}
+      <button class="ghost" data-a="${max}">最大 ${max}</button>
+    </div>
+    <div class="row" style="margin-top:14px"><button id="aGo"></button></div>
+    <p class="note">選んだ額は収支表の「購入額」に加算されます。</p>`);
+  const clamp = (v) => Math.max(min, Math.min(max, Math.round(Number(v) || min)));
+  const set = (v) => { v = clamp(v); $("aR").value = v; $("aN").value = v; $("aGo").textContent = goLabel(v); };
+  $("aR").oninput = () => set($("aR").value);
+  $("aN").onchange = () => set($("aN").value);
+  $("sheetBody").querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => set(b.dataset.a)));
+  $("aGo").onclick = () => onGo(clamp($("aN").value));
+  set(start);
+}
+
+function showBuyin() {
+  const s = state;
+  if (s && !s.needBuyin) return;
+  const st = s ? s.settings : null;
+  if (!st) return setTimeout(showBuyin, 300);
+  amountPicker({
+    kind: "buyin", title: "バイイン(着席)",
+    note: `${st.buyinMin}〜${st.buyinMax} の中から、持って座るチップの額を選んでください。<br>あとからアドオンで、持ち点 ${st.buyinMax} まで足せます。`,
+    min: st.buyinMin, max: st.buyinMax, start: st.buyinMax,
+    goLabel: (v) => `${v} で着席する`,
+    onGo: async (v) => { const r = await send("sit", { buyin: v }); if (!r.error) { closeModal(); toast(`${v} で着席しました`); } },
+  });
+}
+
 function showAddon() {
   const s = state; if (!s) return;
   const st = s.settings;
   const me = s.mySeat >= 0 ? s.seats[s.mySeat] : null;
-  if (!me) return toast("着席していません");
+  if (!me) return s.needBuyin ? showBuyin() : toast("着席していません");
   if (!st.allowRebuy) return toast("この部屋ではアドオンできません");
+  const lim = s.addon;
   const inHand = ["preflop", "flop", "turn", "river"].includes(s.stage) && me.inHand;
-  const mid = Math.round((st.addonMin + st.addonMax) / 2);
-  openModal("addon", "アドオン(チップを足す)", `
-    <p class="note">1回に ${st.addonMin}〜${st.addonMax} まで足せます。今の持ち点は ${me.chips} です。<br>
-    ${inHand ? "<b>ハンド中なので、このハンドが終わったときに追加されます。</b>" : "すぐに追加されます。"}</p>
-    ${me.pendingAddon ? `<p class="note" style="color:var(--green)">+${me.pendingAddon} を予約中です。<button class="ghost" id="aCancel" style="padding:4px 10px;font-size:12px">取り消す</button></p>` : ""}
-    <div id="raiseBox" style="margin:12px 0">
-      <input type="range" id="aR" min="${st.addonMin}" max="${st.addonMax}" value="${st.addonMin}">
-      <input type="number" id="aN" min="${st.addonMin}" max="${st.addonMax}" value="${st.addonMin}">
-    </div>
-    <div class="row">
-      <button class="ghost" data-a="${st.addonMin}">下限 ${st.addonMin}</button>
-      <button class="ghost" data-a="${mid}">${mid}</button>
-      <button class="ghost" data-a="${st.addonMax}">上限 ${st.addonMax}</button>
-    </div>
-    <div class="row" style="margin-top:14px"><button id="aGo"></button></div>
-    <p class="note">足した額は収支表の「購入額」に加算されます。</p>`);
-  const clamp = (v) => Math.max(st.addonMin, Math.min(st.addonMax, Math.round(Number(v) || st.addonMin)));
-  const set = (v) => { v = clamp(v); $("aR").value = v; $("aN").value = v; $("aGo").textContent = `${inHand ? "予約する" : "追加する"} +${v}`; };
-  $("aR").oninput = () => set($("aR").value);
-  $("aN").onchange = () => set($("aN").value);
-  $("sheetBody").querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => set(b.dataset.a)));
-  $("aGo").onclick = async () => {
-    const r = await send("addon", { amount: clamp($("aN").value) });
-    if (!r.error) { closeModal(); toast(inHand ? "ハンドが終わったら追加されます" : "チップを追加しました"); }
-  };
+  const cancel = me.pendingAddon ? `<p class="note" style="color:var(--green)">+${me.pendingAddon} を予約中です。<button class="ghost" id="aCancel" style="padding:4px 10px;font-size:12px">取り消す</button></p>` : "";
+  if (!lim || lim.max <= 0) {
+    openModal("addon", "アドオン", `<p class="note">持ち点がバイインの最大(${st.buyinMax})に達しているので、今はアドオンできません。</p>${cancel}`);
+  } else {
+    amountPicker({
+      kind: "addon",
+      title: lim.rebuy ? "バイインし直す" : "アドオン(チップを足す)",
+      note: lim.rebuy
+        ? `チップがなくなりました。${lim.min}〜${lim.max} の中から買い直す額を選んでください。`
+        : `持ち点がバイインの最大(${st.buyinMax})になるまで足せます。今の持ち点は ${me.chips}${inHand && me.bet ? `(このハンドに ${me.bet} 以上出しています)` : ""}、足せるのは最大 ${lim.max} です。<br>${inHand ? "<b>ハンド中なので、このハンドが終わったときに追加されます。</b>" : "すぐに追加されます。"}`,
+      min: lim.min, max: lim.max, start: lim.max,
+      extraHTML: cancel,
+      goLabel: (v) => lim.rebuy ? `${v} でバイインする` : `${inHand ? "予約する" : "追加する"} +${v}`,
+      onGo: async (v) => {
+        const r = await send("addon", { amount: v });
+        if (!r.error) { closeModal(); toast(inHand ? "ハンドが終わったら追加されます" : "チップを追加しました"); }
+      },
+    });
+  }
   if ($("aCancel")) $("aCancel").onclick = async () => { await send("addon", { amount: 0 }); closeModal(); };
-  set(st.addonMin);
 }
 $("addonBtn").onclick = showAddon;
 
