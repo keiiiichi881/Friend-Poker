@@ -10,7 +10,8 @@ const GAMES = {
 };
 const ACTION_SECS = [0, 15, 20, 30, 45, 60, 90];
 const LEVEL_MINS = [0, 5, 10, 15, 20, 30, 60];
-const DEFAULT_SETTINGS = { game: "nlh", stack: 1000, sb: 10, bb: 20, actionSec: 30, levelMinutes: 0, allowRebuy: true };
+const RIT_MODES = { off: "なし", ask: "全員が同意したとき", always: "常に" };
+const DEFAULT_SETTINGS = { game: "nlh", stack: 1000, sb: 10, bb: 20, actionSec: 30, levelMinutes: 0, allowRebuy: true, runItTwice: "ask" };
 
 const HAND_NAMES_JA = {
   "Royal Flush": "ロイヤルフラッシュ",
@@ -47,16 +48,60 @@ function combos(arr, k) {
 }
 
 // 一番強い役を作る(オマハは手札2枚+場3枚ちょうど)
-function bestHand(game, hole, board) {
+function bestHand(game, hole, board, cache) {
   if (game !== "plo") return Hand.solve([...hole, ...board]);
   let best = null;
   for (const h of combos(hole, 2)) for (const b of combos(board, 3)) {
-    const s = Hand.solve([...h, ...b]);
+    const cards = [...h, ...b];
+    let s;
+    if (cache) {
+      const key = cards.slice().sort().join("");
+      s = cache.get(key);
+      if (!s) { s = Hand.solve(cards); cache.set(key, s); }
+    } else s = Hand.solve(cards);
     if (!best) { best = s; continue; }
     const w = Hand.winners([best, s]);
     if (w.length === 1 && w[0] === s) best = s;
   }
   return best;
+}
+
+// 勝率(エクイティ)を計算する。残りカードが少なければ全通り、多ければランダムに試す
+const FULL_DECK = (() => { const d = []; for (const s of "shdc") for (const r of "23456789TJQKA") d.push(r + s); return d; })();
+function equity(game, hands, board, dead = [], budgetMs = 250) {
+  const used = new Set([...hands.flat(), ...board, ...dead]);
+  const rest = FULL_DECK.filter((c) => !used.has(c));
+  const need = 5 - board.length;
+  const share = new Array(hands.length).fill(0);
+  let total = 0;
+  const cache = game === "plo" ? new Map() : null;
+  const run = (b) => {
+    if (cache && cache.size > 200000) cache.clear();
+    const solved = hands.map((h) => bestHand(game, h, b, cache));
+    const w = Hand.winners(solved);
+    solved.forEach((h, i) => { if (w.includes(h)) share[i] += 1 / w.length; });
+    total++;
+  };
+  // 計算量の目安(オマハは1人あたり60通りの組み合わせを調べる)
+  const cost = (n) => n * hands.length * (game === "plo" ? 60 : 1);
+  const exactCount = need === 1 ? rest.length : need === 2 ? (rest.length * (rest.length - 1)) / 2 : Infinity;
+  if (need <= 0) run(board);
+  else if (cost(exactCount) <= (game === "plo" ? 20000 : 8000) * Math.min(1, budgetMs / 250)) for (const c of combos(rest, need)) run([...board, ...c]);
+  else {
+    // 時間を決めてランダムに試す(サーバーを止めないため)
+    const start = Date.now();
+    const maxIter = 20000;
+    const minIter = budgetMs < 20 ? 10 : game === "plo" ? 40 : 100;
+    const pool = rest.slice();
+    while (total < maxIter && (total < minIter || Date.now() - start < budgetMs)) {
+      for (let k = 0; k < need; k++) {
+        const j = k + Math.floor(Math.random() * (pool.length - k));
+        [pool[k], pool[j]] = [pool[j], pool[k]];
+      }
+      run([...board, ...pool.slice(0, need)]);
+    }
+  }
+  return share.map((x) => x / total);
 }
 
 const pickInt = (v, lo, hi, def) => {
@@ -76,6 +121,8 @@ function normalizeSettings(input = {}, base = DEFAULT_SETTINGS) {
   if (ACTION_SECS.includes(Number(input.actionSec))) s.actionSec = Number(input.actionSec);
   if (LEVEL_MINS.includes(Number(input.levelMinutes))) s.levelMinutes = Number(input.levelMinutes);
   if (input.allowRebuy !== undefined) s.allowRebuy = !!input.allowRebuy;
+  if (input.runItTwice in RIT_MODES) s.runItTwice = input.runItTwice;
+  if (!(s.runItTwice in RIT_MODES)) s.runItTwice = "ask";
   return s;
 }
 
@@ -84,6 +131,14 @@ class Table {
     this.opts = opts;
     this.settings = normalizeSettings(settings);
     this.nextHandDelayMs = opts.nextHandDelayMs ?? 6000;
+    this.runoutDelayMs = opts.runoutDelayMs ?? 1600;
+    this.ritVoteMs = opts.ritVoteMs ?? 10000;
+    this.board2 = null;   // ランイットトワイスの2回目のボード
+    this.runout = null;   // オールイン後に自動でめくっている途中
+    this.equity = null;   // 席番号 -> 勝率(%)
+    this.ritVote = null;  // 2回めくるかの投票
+    this.runoutTimer = null;
+    this.ritTimer = null;
     this.seats = new Array(MAX_SEATS).fill(null);
     this.stage = "waiting"; // waiting | preflop | flop | turn | river | showdown
     this.dealer = -1;
@@ -168,7 +223,7 @@ class Table {
     const i = this.findSeat(playerId);
     if (i < 0) return;
     const p = this.seats[i];
-    if (p.inHand && !p.folded && this.isBetting()) {
+    if (p.inHand && !p.folded && this.isBetting() && !this.runout) {
       if (this.toAct === i) this.act(playerId, { type: "fold" });
       else { p.folded = true; this.addLog(`${p.name}: フォールド`); this.afterAction(null); }
     }
@@ -218,6 +273,7 @@ class Table {
     if (s.actionSec !== before.actionSec) changes.push(`持ち時間 ${s.actionSec ? s.actionSec + "秒" : "無制限"}`);
     if (s.levelMinutes !== before.levelMinutes) changes.push(`ブラインドアップ ${s.levelMinutes ? s.levelMinutes + "分ごと" : "なし"}`);
     if (s.allowRebuy !== before.allowRebuy) changes.push(`補充 ${s.allowRebuy ? "あり" : "なし"}`);
+    if (s.runItTwice !== before.runItTwice) changes.push(`ランイットトワイス ${RIT_MODES[s.runItTwice]}`);
     if (changes.length) this.addLog(`設定変更(次のハンドから): ${changes.join("、")}`);
     if (this.isBetting() && s.actionSec !== before.actionSec && this.toAct >= 0) this.startTimer();
     this.onChange();
@@ -319,6 +375,12 @@ class Table {
     this.handNo++;
     this.deck = newDeck();
     this.board = [];
+    this.board2 = null;
+    this.runout = null;
+    this.equity = null;
+    this.ritVote = null;
+    clearTimeout(this.runoutTimer);
+    clearTimeout(this.ritTimer);
     this.lastResult = null;
     for (const p of this.seats) {
       if (!p) continue;
@@ -462,7 +524,7 @@ class Table {
 
   afterAction(i) {
     clearTimeout(this.timer);
-    if (!this.isBetting()) return;
+    if (!this.isBetting() || this.runout) return;
     if (this.alive().length === 1) return this.finishFolded();
     if (this.roundComplete()) return this.nextStreet();
     if (i === null && this.canAct(this.seats[this.toAct])) return this.startTimer();
@@ -478,14 +540,100 @@ class Table {
     const order = ["preflop", "flop", "turn", "river"];
     const idx = order.indexOf(this.stage);
     if (idx === 3) return this.showdown();
+    // これ以上ベットできる人がいない(オールイン)→ 手札を公開して残りを自動でめくる
+    if (this.seats.filter((p) => this.canAct(p)).length <= 1) return this.startRunout();
     this.stage = order[idx + 1];
     this.deck.pop(); // バーンカード
     const n = this.stage === "flop" ? 3 : 1;
     for (let k = 0; k < n; k++) this.board.push(this.deck.pop());
-    const actors = this.seats.filter((p) => this.canAct(p));
-    if (actors.length <= 1) return this.nextStreet(); // 残りは自動でめくる
     this.toAct = this.nextIndex(this.dealer, (p) => this.canAct(p));
     this.startTimer();
+  }
+
+  // ---------- オールイン後の自動めくり・勝率・ランイットトワイス ----------
+  startRunout() {
+    clearTimeout(this.timer);
+    this.toAct = -1;
+    this.deadline = 0;
+    const alive = this.alive();
+    this.runout = { twice: false, base: this.board.length, run: 1 };
+    for (const p of alive) this.cur.shown[p.id] = true;
+    this.addLog("オールイン! 手札を公開します");
+    const mode = this.settings.runItTwice;
+    if (this.board.length < 5 && mode === "always") {
+      this.runout.twice = true;
+      this.addLog("ランイットトワイス: 2回めくります");
+    }
+    this.updateEquity();
+    if (this.board.length < 5 && mode === "ask") {
+      const votes = {};
+      for (const p of alive) votes[this.seats.indexOf(p)] = null;
+      this.ritVote = { votes, deadline: Date.now() + this.ritVoteMs };
+      this.ritTimer = setTimeout(() => { this.resolveRit(false); this.onChange(); }, this.ritVoteMs);
+      return;
+    }
+    this.scheduleRunout();
+  }
+
+  voteRit(playerId, yes) {
+    const i = this.findSeat(playerId);
+    const v = this.ritVote;
+    if (!v || !(i in v.votes)) throw new Error("今は投票できません");
+    if (v.votes[i] !== null) throw new Error("もう投票しました");
+    v.votes[i] = !!yes;
+    this.addLog(`${this.seats[i].name}: ${yes ? "2回めくりたい" : "1回でいい"}`);
+    if (!yes) this.resolveRit(false);
+    else if (Object.values(v.votes).every((x) => x === true)) this.resolveRit(true);
+    this.onChange();
+  }
+
+  resolveRit(twice) {
+    clearTimeout(this.ritTimer);
+    if (!this.ritVote || !this.runout) return;
+    this.ritVote = null;
+    this.runout.twice = twice;
+    this.addLog(twice ? "全員が同意: 2回めくります" : "1回だけめくります");
+    this.scheduleRunout();
+  }
+
+  scheduleRunout() {
+    clearTimeout(this.runoutTimer);
+    if (!this.runoutDelayMs) return this.runoutStep();
+    // 2回目は少し速くめくる
+    const delay = this.runout.run === 2 ? Math.round(this.runoutDelayMs * 0.7) : this.runoutDelayMs;
+    this.runoutTimer = setTimeout(() => {
+      if (!this.runout) return;
+      this.runoutStep();
+      this.onChange();
+    }, delay);
+  }
+
+  runoutStep() {
+    const r = this.runout;
+    const target = r.run === 1 ? this.board : this.board2;
+    if (target.length < 5) {
+      const n = target.length === 0 ? 3 : 1;
+      this.deck.pop(); // バーンカード
+      for (let k = 0; k < n; k++) target.push(this.deck.pop());
+      if (r.run === 1) this.stage = { 3: "flop", 4: "turn", 5: "river" }[target.length];
+    } else if (r.run === 1 && r.twice) {
+      r.run = 2;
+      this.board2 = this.board.slice(0, r.base);
+    } else {
+      return this.showdown();
+    }
+    this.updateEquity();
+    this.scheduleRunout();
+  }
+
+  updateEquity() {
+    const alive = this.alive();
+    const r = this.runout;
+    const board = r && r.run === 2 ? this.board2 : this.board;
+    const dead = r && r.run === 2 ? this.board.slice(r.base) : [];
+    const eq = equity(this.game, alive.map((p) => p.hand), board, dead, this.opts.equityBudgetMs ?? 250);
+    this.equity = {};
+    alive.forEach((p, k) => { this.equity[this.seats.indexOf(p)] = Math.round(eq[k] * 100); });
   }
 
   // ---------- 決着 ----------
@@ -519,48 +667,66 @@ class Table {
 
   showdown() {
     clearTimeout(this.timer);
+    clearTimeout(this.runoutTimer);
     this.stage = "showdown";
     this.toAct = -1;
+    this.equity = null;
     const alive = this.alive();
-    const solved = new Map(alive.map((p) => [p, bestHand(this.game, p.hand, this.board)]));
+    const boards = this.board2 ? [this.board, this.board2] : [this.board];
+    const pots = this.buildPots();
     const won = new Map();
-    for (const pot of this.buildPots()) {
-      const hands = pot.eligible.map((p) => solved.get(p));
-      const winHands = Hand.winners(hands);
-      const winners = pot.eligible.filter((p) => winHands.includes(solved.get(p)));
-      const ordered = [];
-      let i = this.dealer;
-      for (let k = 0; k < MAX_SEATS; k++) {
-        i = (i + 1) % MAX_SEATS;
-        if (winners.includes(this.seats[i])) ordered.push(this.seats[i]);
+    const winners = [];
+    boards.forEach((board, r) => {
+      const solved = new Map(alive.map((p) => [p, bestHand(this.game, p.hand, board)]));
+      const wonRun = new Map();
+      for (const pot of pots) {
+        // 2回めくるときはポットを半分ずつ(端数は1回目)
+        const amount = boards.length === 1 ? pot.amount : r === 0 ? Math.ceil(pot.amount / 2) : Math.floor(pot.amount / 2);
+        if (amount <= 0) continue;
+        const hands = pot.eligible.map((p) => solved.get(p));
+        const winHands = Hand.winners(hands);
+        const ws = pot.eligible.filter((p) => winHands.includes(solved.get(p)));
+        const ordered = [];
+        let i = this.dealer;
+        for (let k = 0; k < MAX_SEATS; k++) {
+          i = (i + 1) % MAX_SEATS;
+          if (ws.includes(this.seats[i])) ordered.push(this.seats[i]);
+        }
+        const share = Math.floor(amount / ordered.length);
+        let odd = amount - share * ordered.length;
+        for (const w of ordered) {
+          const amt = share + (odd-- > 0 ? 1 : 0);
+          w.chips += amt;
+          wonRun.set(w, (wonRun.get(w) || 0) + amt);
+          won.set(w, (won.get(w) || 0) + amt);
+        }
       }
-      const share = Math.floor(pot.amount / ordered.length);
-      let odd = pot.amount - share * ordered.length;
-      for (const w of ordered) {
-        const amt = share + (odd-- > 0 ? 1 : 0);
-        w.chips += amt;
-        won.set(w, (won.get(w) || 0) + amt);
+      const prefix = boards.length > 1 ? `${r + 1}回目: ` : "";
+      for (const [p, amount] of wonRun) {
+        const handName = jaName(solved.get(p));
+        this.addLog(`${prefix}${p.name} が ${amount} を獲得 (${handName})`);
+        winners.push({ name: p.name, amount, handName, run: boards.length > 1 ? r + 1 : 0 });
       }
-    }
+      for (const p of alive) if (!wonRun.has(p)) this.addLog(`${prefix}${p.name}: ${jaName(solved.get(p))}`);
+    });
     const shown = {};
     this.seats.forEach((p, i) => { if (p && alive.includes(p)) { shown[i] = p.hand; this.cur.shown[p.id] = true; } });
-    const winners = [...won.entries()].map(([p, amount]) => {
-      const handName = jaName(solved.get(p));
-      this.addLog(`${p.name} が ${amount} を獲得 (${handName})`);
-      return { name: p.name, amount, handName };
-    });
-    for (const p of alive) if (!won.has(p)) this.addLog(`${p.name}: ${jaName(solved.get(p))}`);
     this.lastResult = { winners, shown, winSeats: [...won.keys()].map((p) => this.seats.indexOf(p)) };
     this.endHand();
   }
 
   endHand() {
     clearTimeout(this.timer);
+    clearTimeout(this.runoutTimer);
+    clearTimeout(this.ritTimer);
+    this.runout = null;
+    this.ritVote = null;
     this.stage = "showdown";
     this.toAct = -1;
     for (const p of this.seats) if (p) p.bet = 0;
     if (this.cur) {
       this.cur.board = this.board.slice();
+      this.cur.board2 = this.board2 ? this.board2.slice() : null;
       this.cur.winners = this.lastResult.winners;
       for (const hp of this.cur.players) {
         const p = this.seats[hp.seat];
@@ -601,6 +767,8 @@ class Table {
 
   destroy() {
     clearTimeout(this.timer);
+    clearTimeout(this.runoutTimer);
+    clearTimeout(this.ritTimer);
     clearTimeout(this.nextTimer);
   }
 
@@ -616,7 +784,7 @@ class Table {
 
   historyFor(playerId) {
     return this.history.slice().reverse().map((h) => ({
-      no: h.no, game: h.game, sb: h.sb, bb: h.bb, board: h.board, actions: h.actions, winners: h.winners, t: h.t,
+      no: h.no, game: h.game, sb: h.sb, bb: h.bb, board: h.board, board2: h.board2 || null, actions: h.actions, winners: h.winners, t: h.t,
       players: h.players.map((p) => ({
         name: p.name, seat: p.seat, start: p.start, end: p.end, isMe: p.id === playerId,
         cards: h.shown[p.id] || p.id === playerId ? p.cards : null,
@@ -675,6 +843,13 @@ class Table {
       gameName: GAMES[this.game].name,
       handNo: this.handNo,
       board: this.board,
+      board2: this.board2,
+      runout: !!this.runout,
+      ritVote: this.ritVote && {
+        deadline: this.ritVote.deadline,
+        canVote: me in this.ritVote.votes && this.ritVote.votes[me] === null,
+        votes: Object.entries(this.ritVote.votes).map(([seat, v]) => ({ name: this.seats[seat] ? this.seats[seat].name : "", vote: v })),
+      },
       pot: this.potTotal(),
       currentBet: this.currentBet,
       dealer: this.dealer,
@@ -706,7 +881,9 @@ class Table {
         inHand: p.inHand,
         connected: p.connected,
         isHost: p.id === this.hostId,
-        cards: i === me && p.hand.length ? p.hand : shown[i] || null,
+        cards: i === me && p.hand.length ? p.hand
+          : shown[i] || (this.runout && p.inHand && !p.folded ? p.hand : null),
+        equity: this.equity && this.equity[i] !== undefined ? this.equity[i] : null,
         hasCards: p.inHand && !p.folded && p.hand.length > 0,
         holeCount: p.hand.length,
       }),
@@ -714,4 +891,4 @@ class Table {
   }
 }
 
-module.exports = { Table, newDeck, bestHand, normalizeSettings, GAMES };
+module.exports = { Table, newDeck, bestHand, equity, normalizeSettings, GAMES, RIT_MODES };

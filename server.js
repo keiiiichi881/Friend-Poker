@@ -20,6 +20,12 @@ function createServer(opts = {}) {
   app.get("/", (req, res) => indexFile ? res.sendFile(indexFile)
     : res.status(500).send("index.html が見つかりません。サーバーにあるもの: " + fs.readdirSync(__dirname).join(", ")));
   app.get("/healthz", (req, res) => res.send("ok"));
+  // アイコンやPWA用のファイル(index.html と同じフォルダから配信)
+  if (indexFile) {
+    const dir = path.dirname(indexFile);
+    app.get("/sw.js", (req, res) => { res.set("Cache-Control", "no-cache"); res.sendFile(path.join(dir, "sw.js")); });
+    app.use(express.static(dir, { index: false, dotfiles: "ignore" }));
+  }
 
   const server = http.createServer(app);
   const io = new Server(server);
@@ -140,6 +146,7 @@ function createServer(opts = {}) {
     }));
     socket.on("action", withRoom(({ table }, d) => table.act(joined.playerId, d)));
     socket.on("rebuy", withRoom(({ table }) => table.rebuy(joined.playerId)));
+    socket.on("rit", withRoom(({ table }, d) => table.voteRit(joined.playerId, !!d.yes)));
     socket.on("show", withRoom(({ table }) => table.showCards(joined.playerId)));
     socket.on("settings", withRoom(({ table }, d) => table.updateSettings(joined.playerId, d)));
     socket.on("pause", withRoom(({ table }, d) => table.setPaused(joined.playerId, d.paused)));
