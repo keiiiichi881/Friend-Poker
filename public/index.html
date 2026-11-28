@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <meta name="theme-color" content="#0d1f17">
 <title>フレンドポーカー</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ポーカー">
 <style>
   :root {
     --bg: #0d1f17; --felt: #17583a; --felt2: #0f4029; --rail: #3b2a1c;
@@ -19,7 +26,7 @@
   button:disabled { opacity: .35; cursor: default; }
   button.ghost { background: rgba(255,255,255,.12); color: var(--text); }
   button.red { background: var(--red); color: #fff; }
-  button.icon { padding: 6px 9px; font-size: 13px; background: rgba(255,255,255,.1); color: var(--text); position: relative; }
+  button.icon { padding: 6px 8px; font-size: 13px; background: rgba(255,255,255,.1); color: var(--text); position: relative; }
   input, select { font: inherit; padding: 11px; border-radius: 10px; border: 1px solid #355; background: #0a1711; color: var(--text); width: 100%; }
   .hidden { display: none !important; }
 
@@ -76,7 +83,7 @@
   .seat .name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .seat .chips { font-weight: 700; font-size: 14px; color: var(--gold); }
   .seat .tag { font-size: 10px; color: var(--muted); min-height: 12px; }
-  .seat .bet { position: absolute; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.65);
+  .seat .bet-old { position: absolute; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.65);
     border-radius: 10px; padding: 2px 8px; font-size: 12px; font-weight: 700; white-space: nowrap; }
   .seat .bet::before { content: "●"; color: var(--gold); margin-right: 3px; font-size: 10px; }
   .seat .bet.pop { animation: pop .3s ease-out; }
@@ -151,6 +158,59 @@
   .plist span { flex: 1; }
   .plist button { padding: 6px 10px; font-size: 12px; }
 
+  /* ランイットトワイス・勝率 */
+  #board2 { display: flex; gap: 4px; justify-content: center; margin-top: 6px; align-items: center; }
+  #board2 .card { width: 34px; height: 49px; font-size: 14px; }
+  #board2 .card .s { font-size: 14px; }
+  .runLbl { font-size: 10px; color: var(--muted); width: 34px; text-align: right; margin-right: 2px; }
+  #boardWrap.two #board { align-items: center; }
+  #boardWrap.two #board .card { width: 34px; height: 49px; font-size: 14px; }
+  #boardWrap.two #board .card .s { font-size: 14px; }
+  .eq { display: inline-block; background: #1b3a8a; color: #fff; font-size: 11px; font-weight: 800; border-radius: 8px; padding: 1px 7px; white-space: nowrap; }
+  .eq.lead { background: #2e7d32; }
+  .ritBox { text-align: center; }
+  .ritBox .q { font-size: 14px; margin-bottom: 8px; }
+  .ritBox .votes { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+  /* 見た目の変更 */
+  body.felt-blue { --felt: #1d4f86; --felt2: #12345c; }
+  body.felt-red { --felt: #8a2630; --felt2: #5c141c; }
+  body.felt-purple { --felt: #5b3a8a; --felt2: #3a235c; }
+  body.felt-black { --felt: #333a3d; --felt2: #1b1f21; }
+  body.felt-teal { --felt: #11787a; --felt2: #0a4d4f; }
+  body.back-blue .card.back { background: repeating-linear-gradient(45deg, #1f4f9c 0 5px, #2c63bd 5px 10px); }
+  body.back-black .card.back { background: repeating-linear-gradient(45deg, #222 0 5px, #3a3a3a 5px 10px); }
+  body.back-gold .card.back { background: repeating-linear-gradient(45deg, #a8862a 0 5px, #c9a43d 5px 10px); }
+  body.back-green .card.back { background: repeating-linear-gradient(45deg, #1f6b3a 0 5px, #2b8a4c 5px 10px); }
+  body.four .card.su-c { color: #15803d; }
+  body.four .card.su-d { color: #1d4ed8; }
+  body.big-cards .card .s { font-size: 120%; }
+  .swatches { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0 14px; }
+  .sw { width: 48px; height: 48px; border-radius: 12px; border: 3px solid transparent; cursor: pointer; padding: 0; }
+  .sw.on { border-color: var(--gold); }
+  .previewCards { display: flex; gap: 6px; margin: 6px 0 14px; }
+  #installBox { display: none; }
+  #installBox.show { display: block; }
+
+  /* ベット額(席とテーブル中央の間に表示) */
+  .chipBet { position: absolute; transform: translate(-50%,-50%); background: rgba(0,0,0,.72); border: 2px solid var(--gold);
+    color: #fff; border-radius: 14px; padding: 3px 10px 3px 8px; font-size: 15px; font-weight: 800; white-space: nowrap; z-index: 3;
+    box-shadow: 0 2px 6px rgba(0,0,0,.5); pointer-events: none; }
+  .chipBet::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px;
+    background: radial-gradient(circle, #fff 0 25%, var(--gold) 26% 100%); }
+  .chipBet.pop { animation: chipPop .35s ease-out; }
+  @keyframes chipPop { 0% { transform: translate(-50%,-50%) scale(1.7); } 100% { transform: translate(-50%,-50%) scale(1); } }
+  .act { display: inline-block; font-size: 11px; font-weight: 800; border-radius: 8px; padding: 0 7px; white-space: nowrap; }
+  .act.agg { background: #c2410c; color: #fff; }
+  .act.call { background: #2563eb; color: #fff; }
+  .act.chk { background: rgba(255,255,255,.18); color: #fff; }
+  .act.fold { color: var(--muted); }
+  .act.allin { background: var(--red); color: #fff; }
+  .pend { font-size: 10px; color: var(--green); }
+  #facing { text-align: center; font-size: 14px; margin-bottom: 8px; }
+  #facing b { color: var(--gold); font-size: 16px; }
+  #addonBtn { font-weight: 700; }
+
   #toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); background: #000d; padding: 8px 14px;
     border-radius: 10px; font-size: 13px; z-index: 30; max-width: 90%; }
 </style>
@@ -180,8 +240,16 @@
       <div><label class="small">初期チップ</label><input id="stack" type="number" value="1000"></div>
       <div><label class="small">ビッグブラインド</label><input id="bb" type="number" value="20"></div>
     </div>
+    <div class="row">
+      <div><label class="small">アドオン下限(1回)</label><input id="addonMin" type="number" placeholder="200"></div>
+      <div><label class="small">アドオン上限(1回)</label><input id="addonMax" type="number" placeholder="1000"></div>
+    </div>
     <div class="row"><button id="createBtn" class="ghost">部屋を作る</button></div>
     <p class="note">細かい設定(持ち時間・ブラインドアップなど)は部屋を作ったあと ⚙️ から変えられます。</p>
+  </div>
+  <div class="box" id="installBox">
+    <h2>📱 ホーム画面に追加</h2>
+    <div id="installBody"></div>
   </div>
   <div id="err"></div>
 </div>
@@ -189,23 +257,24 @@
 <div id="game" class="hidden">
   <header>
     <div class="info">部屋 <b id="roomCode"></b><br><span id="blinds"></span></div>
-    <button class="icon" id="inviteBtn">招待</button>
+    <button class="icon" id="inviteBtn" title="招待リンクをコピー">🔗</button>
     <button class="icon" id="lbBtn" title="収支表">📊</button>
     <button class="icon" id="histBtn" title="ハンド履歴">🕘</button>
     <button class="icon" id="setBtn" title="設定">⚙️</button>
+    <button class="icon" id="lookBtn" title="見た目">🎨</button>
     <button class="icon" id="soundBtn" title="音">🔊</button>
-    <button class="icon" id="leaveBtn" title="退出">退出</button>
+    <button class="icon" id="leaveBtn" title="退出">🚪</button>
   </header>
   <div id="tableWrap">
     <div id="table"></div>
     <div id="center">
-      <div id="board"></div>
+      <div id="boardWrap"><div id="board"></div><div id="board2"></div></div>
       <div id="pot"></div>
       <div id="result"></div>
       <div id="paused"></div>
     </div>
     <div id="seats"></div>
-    <div class="floatBtns" style="left:8px"><button class="icon" id="logBtn">ログ</button></div>
+    <div class="floatBtns" style="left:8px"><button class="icon" id="logBtn">ログ</button><button class="icon" id="addonBtn">＋チップ</button></div>
     <div class="floatBtns" style="right:8px"><button class="icon" id="chatBtn">💬 チャット<span class="badge hidden" id="chatBadge"></span></button></div>
     <div id="log" class="hidden"></div>
     <div id="chat" class="hidden">
@@ -309,7 +378,7 @@ $("joinBtn").onclick = async () => {
 };
 $("createBtn").onclick = async () => {
   const name = getName(); if (!name) return;
-  const r = await send("create", { name, playerId, stack: $("stack").value, bb: $("bb").value, game: $("gameSel").value });
+  const r = await send("create", { name, playerId, stack: $("stack").value, bb: $("bb").value, game: $("gameSel").value, addonMin: $("addonMin").value, addonMax: $("addonMax").value });
   if (r.error) $("err").textContent = r.error; else enterRoom(r.code);
 };
 function enterRoom(code) {
@@ -359,7 +428,7 @@ function cardHTML(c, cls = "") {
   if (!c) return `<div class="card back ${cls}"></div>`;
   const r = c[0] === "T" ? "10" : c[0];
   const red = c[1] === "h" || c[1] === "d";
-  return `<div class="card ${red ? "red" : ""} ${cls}"><div>${r}</div><div class="s">${SUITS[c[1]]}</div></div>`;
+  return `<div class="card ${red ? "red" : ""} su-${c[1]} ${cls}"><div>${r}</div><div class="s">${SUITS[c[1]]}</div></div>`;
 }
 function seatPos(k, n) {
   const a = Math.PI / 2 + (k / n) * Math.PI * 2;
@@ -368,6 +437,10 @@ function seatPos(k, n) {
   return { x: Math.max(m, Math.min(100 - m, 50 + 41 * Math.cos(a))), y: 46 + 39 * Math.sin(a) };
 }
 
+function isLead(s, i) {
+  const vals = s.seats.map((p) => (p && p.equity !== null && p.equity !== undefined ? p.equity : -1));
+  return vals[i] >= 0 && vals[i] === Math.max(...vals);
+}
 function render() {
   const s = state; if (!s) return;
   const newHand = !prev || prev.handNo !== s.handNo;
@@ -376,10 +449,14 @@ function render() {
   if (s.nextLevelAt) lv += `  Lv${s.level} (<span id="lvTimer"></span>)`;
   $("blinds").innerHTML = lv;
   const prevBoard = !newHand && prev ? prev.board.length : 0;
-  $("board").innerHTML = s.board.map((c, i) => cardHTML(c, i >= prevBoard ? "flip" : "")).join("");
+  const prevBoard2 = !newHand && prev && prev.board2 ? prev.board2.length : 0;
+  const two = !!s.board2;
+  $("boardWrap").classList.toggle("two", two);
+  $("board").innerHTML = (two ? `<span class="runLbl">1回目</span>` : "") + s.board.map((c, i) => cardHTML(c, i >= prevBoard ? "flip" : "")).join("");
+  $("board2").innerHTML = two ? `<span class="runLbl">2回目</span>` + s.board2.map((c, i) => cardHTML(c, i >= prevBoard2 ? "flip" : "")).join("") : "";
   $("pot").textContent = s.pot ? `ポット ${s.pot}` : "";
   $("result").innerHTML = s.lastResult
-    ? s.lastResult.winners.map((w) => `🏆 ${esc(w.name)} +${w.amount}${w.handName ? "(" + w.handName + ")" : ""}`).join("<br>")
+    ? s.lastResult.winners.map((w) => `🏆 ${w.run ? w.run + "回目 " : ""}${esc(w.name)} +${w.amount}${w.handName ? "(" + w.handName + ")" : ""}`).join("<br>")
     : "";
   $("paused").textContent = s.paused ? "⏸ 一時停止中(このハンドの後で止まります)" : "";
   if (s.paused && !["preflop","flop","turn","river"].includes(s.stage)) $("paused").textContent = "⏸ 一時停止中";
@@ -387,7 +464,7 @@ function render() {
   const n = s.seats.length;
   const base = s.mySeat >= 0 ? s.mySeat : 0;
   const wins = (s.lastResult && s.lastResult.winSeats) || [];
-  let html = "";
+  let html = "", bets = "";
   for (let k = 0; k < n; k++) {
     const i = (base + k) % n;
     const p = s.seats[i];
@@ -400,10 +477,15 @@ function render() {
       if (p.cards) cards = p.cards.map((c) => cardHTML(c, cls + (prev && !(prev.seats[i] && prev.seats[i].cards) ? " flip" : ""))).join("");
       else if (p.hasCards) cards = Array.from({ length: p.holeCount }, () => cardHTML(null, cls + (newHand ? " deal" : ""))).join("");
     }
-    const tag = p.allIn ? "オールイン" : p.folded ? "フォールド" : !p.inHand && s.stage !== "waiting" ? "次から参加" : "";
-    const betTop = pos.y > 50 ? "-34px" : "auto";
-    const betBottom = pos.y > 50 ? "auto" : "-26px";
+    const ACT_CLS = { "レイズ": "agg", "ベット": "agg", "オールイン": "allin", "コール": "call", "チェック": "chk", "フォールド": "fold", SB: "chk", BB: "chk" };
+    const tag = p.lastAction && (p.inHand || p.folded) ? `<span class="act ${ACT_CLS[p.lastAction] || "chk"}">${p.lastAction}</span>`
+      : p.allIn ? `<span class="act allin">オールイン</span>` : p.folded ? "フォールド" : !p.inHand && s.stage !== "waiting" ? "次から参加" : "";
     const pb = prev && prev.seats[i] ? prev.seats[i].bet : 0;
+    if (p.bet) {
+      // 席からテーブル中央へ寄せた位置にベット額を出す(カードに隠れないように)
+      const bx = pos.x + (50 - pos.x) * 0.42, by = pos.y + (46 - pos.y) * 0.42;
+      bets += `<div class="chipBet ${p.bet !== pb ? "pop" : ""}" style="left:${bx}%;top:${by}%">${p.bet}</div>`;
+    }
     const pct = turn && s.deadline ? Math.max(0, (s.deadline - Date.now()) / s.actionMs * 100) : 0;
     html += `<div class="seat ${turn ? "turn" : ""} ${p.folded ? "folded" : ""} ${p.connected ? "" : "off"} ${wins.includes(i) ? "win" : ""}"
         id="seat${i}" style="left:${pos.x}%;top:${pos.y}%">
@@ -413,22 +495,25 @@ function render() {
         ${s.dealer === i ? '<div class="btn-d">D</div>' : ""}
         <div class="name">${esc(p.name)}${i === s.mySeat ? " (あなた)" : ""}</div>
         <div class="chips">${p.chips}</div>
-        <div class="tag">${tag}</div>
+        <div class="tag">${p.equity !== null && p.equity !== undefined ? `<span class="eq ${isLead(s, i) ? "lead" : ""}">勝率 ${p.equity}%</span>` : tag}</div>
+        ${p.pendingAddon ? `<div class="pend">+${p.pendingAddon} 予約中</div>` : ""}
         ${turn && s.deadline ? `<div class="timer" data-deadline="${s.deadline}" style="width:${pct}%"></div>` : ""}
-        ${p.bet ? `<div class="bet ${p.bet !== pb ? "pop" : ""}" style="top:${betTop};bottom:${betBottom}">${p.bet}</div>` : ""}
       </div>
     </div>`;
   }
-  $("seats").innerHTML = html;
+  $("seats").innerHTML = html + bets;
 
   const me = s.mySeat >= 0 ? s.seats[s.mySeat] : null;
   const meEl = $("me");
   meEl.classList.toggle("four", !!(me && me.cards && me.cards.length > 2));
   if (me && me.cards && me.cards.length) {
     if (newHand || !meEl.dataset.hand || meEl.dataset.hand !== s.handNo + ":" + me.folded) {
-      meEl.innerHTML = me.cards.map((c) => cardHTML(c, newHand ? "deal" : "")).join("") + `<div id="meInfo">${me.folded ? "フォールド済み" : ""}</div>`;
+      meEl.innerHTML = me.cards.map((c) => cardHTML(c, newHand ? "deal" : "")).join("") + `<div id="meInfo"></div>`;
       meEl.dataset.hand = s.handNo + ":" + me.folded;
     }
+    const info = $("meInfo");
+    if (info) info.innerHTML = me.folded ? "フォールド済み"
+      : me.equity !== null && me.equity !== undefined ? `<span class="eq ${isLead(s, s.mySeat) ? "lead" : ""}" style="font-size:14px;padding:3px 10px">勝率 ${me.equity}%</span>` : "";
   } else { meEl.innerHTML = `<div id="meInfo">${me ? "" : "観戦中"}</div>`; meEl.dataset.hand = ""; }
 
   $("log").innerHTML = s.log.map(esc).join("<br>");
@@ -441,37 +526,59 @@ function render() {
 
 function renderActions(s, me) {
   const betting = ["preflop", "flop", "turn", "river"].includes(s.stage);
-  const key = JSON.stringify([s.legal, s.canStart, s.canShow, s.stage, s.toAct, s.paused, me && me.chips === 0, s.isHost, s.handNo, s.settings.allowRebuy]);
+  const key = JSON.stringify([s.legal, s.canStart, s.canShow, s.stage, s.toAct, s.paused, me && me.chips === 0, s.isHost, s.handNo, s.settings.allowRebuy, s.ritVote, s.runout, me && me.pendingAddon, s.seats.map((p) => p && p.bet)]);
   if (key === actionsKey) return;
   actionsKey = key;
   const box = $("actions");
+  if (s.ritVote) {
+    const votes = s.ritVote.votes.map((v) => `${esc(v.name)} ${v.vote === true ? "✅" : v.vote === false ? "❌" : "…"}`).join(" ・ ");
+    box.innerHTML = `<div class="ritBox">
+      <div class="q">ランイットトワイス(残りを2回めくってポットを半分ずつ)? <span id="ritLeft"></span></div>
+      ${s.ritVote.canVote ? `<div class="row"><button class="ghost" id="rit1">1回でいい</button><button id="rit2">2回めくる</button></div>` : ""}
+      <div class="votes">${votes}</div></div>`;
+    if ($("rit2")) { $("rit2").onclick = () => send("rit", { yes: true }); $("rit1").onclick = () => send("rit", { yes: false }); }
+    return;
+  }
+  if (s.runout) {
+    box.innerHTML = `<div id="waitMsg">オールイン!カードをめくっています…</div>`;
+    return;
+  }
   const extra = [];
   if (s.canShow) extra.push(`<button class="ghost" id="showBtn">手札を見せる</button>`);
-  if (me && me.chips === 0 && !(betting && me.inHand) && s.settings.allowRebuy) extra.push(`<button id="rebuyBtn">チップを補充 (+${s.settings.stack})</button>`);
+  if (me && me.chips === 0 && !(betting && me.inHand) && s.settings.allowRebuy && !me.pendingAddon) extra.push(`<button id="rebuyBtn">💰 アドオンする</button>`);
   if (s.canStart) extra.push(`<button id="startBtn">${s.paused ? "再開する" : "ゲーム開始"}</button>`);
   if (extra.length) {
     let msg = "";
     if (s.stage === "showdown" && !s.paused) msg = `<div id="waitMsg" style="padding:0 0 8px">まもなく次のハンドが始まります</div>`;
     box.innerHTML = msg + `<div class="row">${extra.join("")}</div>`;
     if ($("showBtn")) $("showBtn").onclick = () => send("show");
-    if ($("rebuyBtn")) $("rebuyBtn").onclick = () => send("rebuy");
+    if ($("rebuyBtn")) $("rebuyBtn").onclick = showAddon;
     if ($("startBtn")) $("startBtn").onclick = () => send("start");
     return;
   }
   const L = s.legal;
   if (!L) {
     let msg = "";
-    if (s.stage === "waiting") msg = s.paused ? "一時停止中です。ホストが再開できます" : "2人以上そろうと開始できます。招待リンクを送りましょう";
+    if (s.stage === "waiting") msg = s.paused ? "一時停止中です。ホストが再開できます" : `2人以上そろうと開始できます<br><button class="ghost" style="margin-top:8px" onclick="document.getElementById('inviteBtn').click()">🔗 招待リンクをコピー</button>`;
     else if (s.stage === "showdown") msg = s.paused ? "一時停止中です。ホストが再開できます" : "まもなく次のハンドが始まります";
     else if (s.toAct >= 0 && s.seats[s.toAct]) msg = `${esc(s.seats[s.toAct].name)} の番です`;
     box.innerHTML = `<div id="waitMsg">${msg}</div>`;
     return;
   }
   const betWord = s.currentBet === 0 ? "ベット" : "レイズ";
+  // 誰がいくらベットしているか(自分がコールするのに必要な額)
+  let facing = "";
+  if (L.toCall > 0) {
+    let top = -1;
+    s.seats.forEach((p, i) => { if (p && i !== s.mySeat && (top < 0 || p.bet > s.seats[top].bet)) top = i; });
+    const t = s.seats[top];
+    const verb = t.lastAction === "BB" ? "BB" : t.lastAction === "オールイン" ? "オールイン" : t.lastAction === "ベット" ? "ベット" : "レイズ";
+    facing = `<div id="facing">${esc(t.name)} が <b>${t.bet}</b> に${verb} ・ コールに <b>+${L.toCall}</b></div>`;
+  }
   const potAfterCall = s.pot + L.toCall;
   const clamp = (v) => Math.max(L.minRaiseTo, Math.min(L.maxRaiseTo, Math.round(v)));
   const isPLO = s.game === "plo";
-  box.innerHTML = `
+  box.innerHTML = `${facing}
     ${L.canRaise && L.maxRaiseTo > L.minRaiseTo ? `<div id="raiseBox">
       <input type="range" id="rr" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" step="1" value="${L.minRaiseTo}">
       <input type="number" id="rn" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" value="${L.minRaiseTo}">
@@ -512,6 +619,8 @@ function effects(p, s) {
   if (!p) return;
   if (p.handNo !== s.handNo && s.mySeat >= 0 && s.seats[s.mySeat] && s.seats[s.mySeat].inHand) Sound.deal(s.game === "plo" ? 4 : 2);
   else if (s.board.length > p.board.length) Sound.deal(s.board.length - p.board.length);
+  else if (s.board2 && s.board2.length > (p.board2 ? p.board2.length : 0)) Sound.deal(1);
+  if (s.ritVote && !p.ritVote && s.ritVote.canVote) Sound.turn();
   const newLines = Math.min(s.seq - p.seq, s.log.length);
   const lines = newLines > 0 ? s.log.slice(-newLines) : [];
   for (const l of lines) {
@@ -599,7 +708,8 @@ $("histBtn").onclick = async () => {
       <div><b>#${h.no}</b> ${w}</div>
       <div class="meta">${time} ・ ${GAME_SHORT[h.game] || ""} ${h.sb}/${h.bb}${diff !== null ? ` ・ あなた <span class="${diff > 0 ? "plus" : diff < 0 ? "minus" : ""}">${diff > 0 ? "+" : ""}${diff}</span>` : ""}</div>
     </summary>
-      <div class="cardsRow"><span class="meta" style="width:42px">ボード</span>${h.board.length ? h.board.map((c) => cardHTML(c, "xs")).join("") : '<span class="meta">なし</span>'}</div>
+      <div class="cardsRow"><span class="meta" style="width:42px">${h.board2 ? "1回目" : "ボード"}</span>${h.board.length ? h.board.map((c) => cardHTML(c, "xs")).join("") : '<span class="meta">なし</span>'}</div>
+      ${h.board2 ? `<div class="cardsRow"><span class="meta" style="width:42px">2回目</span>${h.board2.map((c) => cardHTML(c, "xs")).join("")}</div>` : ""}
       ${h.players.map((p) => `<div class="pl"><span class="nm">${esc(p.name)}${p.isMe ? "(あなた)" : ""}</span>
         <span class="cardsRow" style="margin:0">${p.cards ? p.cards.map((c) => cardHTML(c, "xs")).join("") : '<span class="meta">非公開</span>'}</span>
         <span class="${p.end - p.start > 0 ? "plus" : p.end - p.start < 0 ? "minus" : "meta"}" style="margin-left:auto">${p.end - p.start > 0 ? "+" : ""}${p.end - p.start}</span></div>`).join("")}
@@ -608,6 +718,7 @@ $("histBtn").onclick = async () => {
   }).join("");
 };
 
+const RIT_LABEL = { off: "なし", ask: "全員が同意したとき", always: "常に(オールインなら必ず)" };
 function showSettings(refreshOnly) {
   const s = state; if (!s) return;
   if (refreshOnly && s.isHost) return; // 入力中の内容を消さないよう、ホスト画面は自動更新しない
@@ -622,7 +733,9 @@ function showSettings(refreshOnly) {
       <div class="setRow"><label>ブラインド</label>${st.sb}/${st.bb}${s.level > 1 ? `(現在 ${s.sb}/${s.bb})` : ""}</div>
       <div class="setRow"><label>ブラインドアップ</label>${st.levelMinutes ? st.levelMinutes + "分ごとに2倍" : "なし"}</div>
       <div class="setRow"><label>持ち時間</label>${st.actionSec ? st.actionSec + "秒" : "無制限"}</div>
-      <div class="setRow"><label>補充</label>${st.allowRebuy ? `あり (${st.stack})` : "なし"}</div>
+      <div class="setRow"><label>初期チップ</label>${st.stack}</div>
+      <div class="setRow"><label>アドオン</label>${st.allowRebuy ? `${st.addonMin}〜${st.addonMax}(1回)` : "なし"}</div>
+      <div class="setRow"><label>ランイットトワイス</label>${RIT_LABEL[st.runItTwice]}</div>
       <h4 style="margin:18px 0 4px">プレイヤー</h4>${players}`);
     return;
   }
@@ -634,8 +747,10 @@ function showSettings(refreshOnly) {
     <div class="setRow"><label>SB / BB</label><input id="sSb" type="number" value="${st.sb}"><input id="sBb" type="number" value="${st.bb}"></div>
     <div class="setRow"><label>ブラインドアップ</label><select id="sLv">${opt([0, 5, 10, 15, 20, 30, 60], st.levelMinutes, (v) => v ? v + "分ごとに2倍" : "なし")}</select></div>
     <div class="setRow"><label>持ち時間</label><select id="sAct">${opt([15, 20, 30, 45, 60, 90, 0], st.actionSec, (v) => v ? v + "秒" : "無制限")}</select></div>
-    <div class="setRow"><label>初期・補充チップ</label><input id="sStack" type="number" value="${st.stack}"></div>
-    <div class="setRow"><label>チップの補充</label><select id="sRebuy"><option value="1" ${st.allowRebuy ? "selected" : ""}>あり</option><option value="0" ${st.allowRebuy ? "" : "selected"}>なし</option></select></div>
+    <div class="setRow"><label>初期チップ</label><input id="sStack" type="number" value="${st.stack}"></div>
+    <div class="setRow"><label>アドオン</label><select id="sRebuy"><option value="1" ${st.allowRebuy ? "selected" : ""}>あり</option><option value="0" ${st.allowRebuy ? "" : "selected"}>なし</option></select></div>
+    <div class="setRow"><label>アドオン下限/上限</label><input id="sAMin" type="number" value="${st.addonMin}"><input id="sAMax" type="number" value="${st.addonMax}"></div>
+    <div class="setRow"><label>ランイットトワイス</label><select id="sRit">${Object.entries(RIT_LABEL).map(([k, v]) => `<option value="${k}" ${st.runItTwice === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
     <div class="row"><button id="sSave">設定を保存</button></div>
     <div class="row"><button class="ghost" id="sPause">${s.paused ? "▶ 再開する" : "⏸ 一時停止(このハンドの後で止める)"}</button></div>
     <h4 style="margin:18px 0 4px">プレイヤー</h4>${players}
@@ -643,7 +758,7 @@ function showSettings(refreshOnly) {
   $("sSave").onclick = async () => {
     const r = await send("settings", {
       game: $("sGame").value, sb: $("sSb").value, bb: $("sBb").value, levelMinutes: $("sLv").value,
-      actionSec: $("sAct").value, stack: $("sStack").value, allowRebuy: $("sRebuy").value === "1",
+      actionSec: $("sAct").value, stack: $("sStack").value, allowRebuy: $("sRebuy").value === "1", runItTwice: $("sRit").value, addonMin: $("sAMin").value, addonMax: $("sAMax").value,
     });
     if (!r.error) { toast("設定を保存しました"); closeModal(); }
   };
@@ -658,6 +773,44 @@ function showSettings(refreshOnly) {
 }
 $("setBtn").onclick = () => showSettings(false);
 
+// ================= アドオン =================
+function showAddon() {
+  const s = state; if (!s) return;
+  const st = s.settings;
+  const me = s.mySeat >= 0 ? s.seats[s.mySeat] : null;
+  if (!me) return toast("着席していません");
+  if (!st.allowRebuy) return toast("この部屋ではアドオンできません");
+  const inHand = ["preflop", "flop", "turn", "river"].includes(s.stage) && me.inHand;
+  const mid = Math.round((st.addonMin + st.addonMax) / 2);
+  openModal("addon", "アドオン(チップを足す)", `
+    <p class="note">1回に ${st.addonMin}〜${st.addonMax} まで足せます。今の持ち点は ${me.chips} です。<br>
+    ${inHand ? "<b>ハンド中なので、このハンドが終わったときに追加されます。</b>" : "すぐに追加されます。"}</p>
+    ${me.pendingAddon ? `<p class="note" style="color:var(--green)">+${me.pendingAddon} を予約中です。<button class="ghost" id="aCancel" style="padding:4px 10px;font-size:12px">取り消す</button></p>` : ""}
+    <div id="raiseBox" style="margin:12px 0">
+      <input type="range" id="aR" min="${st.addonMin}" max="${st.addonMax}" value="${st.addonMin}">
+      <input type="number" id="aN" min="${st.addonMin}" max="${st.addonMax}" value="${st.addonMin}">
+    </div>
+    <div class="row">
+      <button class="ghost" data-a="${st.addonMin}">下限 ${st.addonMin}</button>
+      <button class="ghost" data-a="${mid}">${mid}</button>
+      <button class="ghost" data-a="${st.addonMax}">上限 ${st.addonMax}</button>
+    </div>
+    <div class="row" style="margin-top:14px"><button id="aGo"></button></div>
+    <p class="note">足した額は収支表の「購入額」に加算されます。</p>`);
+  const clamp = (v) => Math.max(st.addonMin, Math.min(st.addonMax, Math.round(Number(v) || st.addonMin)));
+  const set = (v) => { v = clamp(v); $("aR").value = v; $("aN").value = v; $("aGo").textContent = `${inHand ? "予約する" : "追加する"} +${v}`; };
+  $("aR").oninput = () => set($("aR").value);
+  $("aN").onchange = () => set($("aN").value);
+  $("sheetBody").querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => set(b.dataset.a)));
+  $("aGo").onclick = async () => {
+    const r = await send("addon", { amount: clamp($("aN").value) });
+    if (!r.error) { closeModal(); toast(inHand ? "ハンドが終わったら追加されます" : "チップを追加しました"); }
+  };
+  if ($("aCancel")) $("aCancel").onclick = async () => { await send("addon", { amount: 0 }); closeModal(); };
+  set(st.addonMin);
+}
+$("addonBtn").onclick = showAddon;
+
 // ================= タイマー表示 =================
 setInterval(() => {
   if (!state) return;
@@ -665,12 +818,66 @@ setInterval(() => {
     const d = Number(el.dataset.deadline);
     el.style.width = Math.max(0, (d - Date.now()) / state.actionMs * 100) + "%";
   });
+  const rl = $("ritLeft");
+  if (rl && state.ritVote) rl.textContent = `(残り${Math.max(0, Math.ceil((state.ritVote.deadline - Date.now()) / 1000))}秒)`;
   const lt = $("lvTimer");
   if (lt && state.nextLevelAt) {
     const sec = Math.max(0, Math.floor((state.nextLevelAt - Date.now()) / 1000));
     lt.textContent = `次まで ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
   }
 }, 250);
+
+// ================= 見た目の変更(この端末だけに保存) =================
+const LOOK = {
+  felt: [["green", "#17583a"], ["blue", "#1d4f86"], ["teal", "#11787a"], ["red", "#8a2630"], ["purple", "#5b3a8a"], ["black", "#333a3d"]],
+  back: [["red", "#a8303f"], ["blue", "#2c63bd"], ["green", "#2b8a4c"], ["black", "#3a3a3a"], ["gold", "#c9a43d"]],
+};
+let look = { felt: "green", back: "red", four: false };
+try { Object.assign(look, JSON.parse(store.get("look") || "{}")); } catch {}
+function applyLook() {
+  const b = document.body;
+  b.className = b.className.split(" ").filter((c) => !/^(felt|back)-/.test(c) && c !== "four").join(" ");
+  if (look.felt !== "green") b.classList.add("felt-" + look.felt);
+  if (look.back !== "red") b.classList.add("back-" + look.back);
+  if (look.four) b.classList.add("four");
+  store.set("look", JSON.stringify(look));
+}
+applyLook();
+function showLook() {
+  const sw = (kind) => LOOK[kind].map(([k, c]) => `<button class="sw ${look[kind] === k ? "on" : ""}" style="background:${c}" data-k="${kind}" data-v="${k}"></button>`).join("");
+  openModal("look", "テーブルの見た目", `
+    <p class="note">この端末だけに保存されます(ほかの人の画面は変わりません)。</p>
+    <h4 style="margin:10px 0 0">フェルトの色</h4><div class="swatches">${sw("felt")}</div>
+    <h4 style="margin:10px 0 0">カードの裏面</h4><div class="swatches">${sw("back")}</div>
+    <h4 style="margin:10px 0 0">カードの色</h4>
+    <div class="row" style="margin-top:6px">
+      <button class="${look.four ? "ghost" : ""}" id="deck2">2色(赤・黒)</button>
+      <button class="${look.four ? "" : "ghost"}" id="deck4">4色(♣緑・♦青)</button>
+    </div>
+    <div class="previewCards">${["As", "Kh", "Qd", "Jc"].map((c) => cardHTML(c)).join("")}${cardHTML(null)}</div>
+    <p class="note">4色にすると、フラッシュの見間違いが減ります。</p>`);
+  $("sheetBody").querySelectorAll(".sw").forEach((b) => (b.onclick = () => { look[b.dataset.k] = b.dataset.v; applyLook(); showLook(); }));
+  $("deck2").onclick = () => { look.four = false; applyLook(); showLook(); };
+  $("deck4").onclick = () => { look.four = true; applyLook(); showLook(); };
+}
+$("lookBtn").onclick = showLook;
+
+// ================= ホーム画面に追加(PWA) =================
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); installEvt = e;
+  if (standalone) return;
+  $("installBody").innerHTML = `<p class="note" style="margin-top:0">アプリのようにアイコンから開けるようになります。</p><button id="installBtn" class="ghost" style="width:100%">ホーム画面に追加する</button>`;
+  $("installBox").classList.add("show");
+  $("installBtn").onclick = async () => { installEvt.prompt(); await installEvt.userChoice; $("installBox").classList.remove("show"); };
+});
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+if (isIOS && !standalone) {
+  $("installBody").innerHTML = `<p class="note" style="margin:0">Safariの下にある共有ボタン(□に↑)→「<b>ホーム画面に追加</b>」を押すと、アプリのようにアイコンから開けます。</p>`;
+  $("installBox").classList.add("show");
+}
 </script>
 </body>
 </html>
