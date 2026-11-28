@@ -11,7 +11,7 @@ const GAMES = {
 const ACTION_SECS = [0, 15, 20, 30, 45, 60, 90];
 const LEVEL_MINS = [0, 5, 10, 15, 20, 30, 60];
 const RIT_MODES = { off: "なし", ask: "全員が同意したとき", always: "常に" };
-const DEFAULT_SETTINGS = { game: "nlh", stack: 1000, sb: 10, bb: 20, actionSec: 30, levelMinutes: 0, allowRebuy: true, runItTwice: "ask", addonMin: null, addonMax: null };
+const DEFAULT_SETTINGS = { game: "nlh", stack: 1000, sb: 10, bb: 20, actionSec: 30, levelMinutes: 0, allowRebuy: true, runItTwice: "ask", buyinMin: null, buyinMax: null };
 
 const HAND_NAMES_JA = {
   "Royal Flush": "ロイヤルフラッシュ",
@@ -117,16 +117,19 @@ function normalizeSettings(input = {}, base = DEFAULT_SETTINGS) {
   else if (input.bb !== undefined) s.sb = Math.max(1, Math.floor(s.bb / 2));
   s.sb = Math.max(1, Math.min(s.sb, s.bb));
   if (input.stack !== undefined) s.stack = pickInt(input.stack, 1, 100000000, s.stack);
-  s.stack = Math.max(s.stack, s.bb * 10);
   if (ACTION_SECS.includes(Number(input.actionSec))) s.actionSec = Number(input.actionSec);
   if (LEVEL_MINS.includes(Number(input.levelMinutes))) s.levelMinutes = Number(input.levelMinutes);
   if (input.allowRebuy !== undefined) s.allowRebuy = !!input.allowRebuy;
-  // アドオン: 1回に足せる額の範囲(未設定なら 10BB〜初期チップ)
-  if (input.addonMin !== undefined && input.addonMin !== null && input.addonMin !== "") s.addonMin = pickInt(input.addonMin, 1, 100000000, s.addonMin);
-  if (input.addonMax !== undefined && input.addonMax !== null && input.addonMax !== "") s.addonMax = pickInt(input.addonMax, 1, 100000000, s.addonMax);
-  if (!s.addonMin) s.addonMin = Math.min(s.bb * 10, s.stack);
-  if (!s.addonMax) s.addonMax = s.stack;
-  if (s.addonMax < s.addonMin) s.addonMax = s.addonMin;
+  // バイインの範囲(未設定なら、古い「初期チップ」〜その2倍)
+  const num = (v) => v !== undefined && v !== null && v !== "";
+  if (num(input.buyinMin)) s.buyinMin = pickInt(input.buyinMin, 1, 1000000000, s.buyinMin);
+  if (num(input.buyinMax)) s.buyinMax = pickInt(input.buyinMax, 1, 1000000000, s.buyinMax);
+  if (!s.buyinMin) s.buyinMin = s.stack;
+  if (!s.buyinMax) s.buyinMax = s.buyinMin * 2;
+  s.buyinMin = Math.max(s.buyinMin, s.bb);
+  if (s.buyinMax < s.buyinMin) s.buyinMax = s.buyinMin;
+  delete s.addonMin;
+  delete s.addonMax;
   if (input.runItTwice in RIT_MODES) s.runItTwice = input.runItTwice;
   if (!(s.runItTwice in RIT_MODES)) s.runItTwice = "ask";
   return s;
@@ -182,7 +185,23 @@ class Table {
     return this.seats.findIndex((p) => p && p.id === playerId);
   }
 
-  sit(playerId, name) {
+  // 着席。初めての人はバイイン額(範囲内)が必要。前に座っていた人は前のチップのまま戻る
+  needsBuyin(playerId) {
+    if (this.findSeat(playerId) >= 0) return false;
+    const st = this.stats[playerId];
+    return !(st && st.final > 0);
+  }
+
+  checkBuyin(amount) {
+    const { buyinMin, buyinMax } = this.settings;
+    const amt = Math.floor(Number(amount));
+    if (!Number.isFinite(amt) || amt < buyinMin || amt > buyinMax) {
+      throw new Error(`バイインは ${buyinMin}〜${buyinMax} の間で選んでください`);
+    }
+    return amt;
+  }
+
+  sit(playerId, name, buyin) {
     const existing = this.findSeat(playerId);
     if (existing >= 0) {
       const p = this.seats[existing];
@@ -197,7 +216,7 @@ class Table {
     let chips;
     if (st && st.final > 0) { chips = st.final; st.final = null; }
     else {
-      chips = this.settings.stack;
+      chips = this.checkBuyin(buyin);
       if (!st) st = this.stats[playerId] = { name, bought: 0, final: null };
       st.bought += chips;
       st.final = null;
@@ -209,7 +228,7 @@ class Table {
       connected: true, leaving: false, pendingAddon: 0, lastAction: null,
     };
     if (!this.hostId) this.hostId = playerId;
-    this.addLog(`${name} が着席しました`);
+    this.addLog(`${name} が ${chips} で着席しました`);
     return idx;
   }
 
@@ -245,40 +264,49 @@ class Table {
     this.onChange();
   }
 
-  // アドオン(チップを足す)。ハンド中なら予約して、ハンドが終わったら足す
+  // アドオン(チップを足す)。足した後の持ち点がバイインの最大値まで。
+  // チップが0なら、バイインの範囲内で買い直し。ハンド中なら予約して、ハンドが終わったら足す
+  addonLimits(p) {
+    const st = this.settings;
+    const inHand = p.inHand && this.isBetting();
+    const stack = p.chips + (inHand ? p.totalBet : 0);
+    if (stack === 0 && !inHand) return { rebuy: true, min: st.buyinMin, max: st.buyinMax };
+    return { rebuy: false, min: 1, max: Math.max(0, st.buyinMax - stack) };
+  }
+
   addon(playerId, amount) {
     const i = this.findSeat(playerId);
     if (i < 0) throw new Error("着席していません");
     const p = this.seats[i];
-    const st = this.settings;
-    if (!st.allowRebuy) throw new Error("この部屋ではアドオンできません");
+    if (!this.settings.allowRebuy) throw new Error("この部屋ではアドオンできません");
     const amt = Math.floor(Number(amount));
     if (amt === 0 && p.pendingAddon) {
       p.pendingAddon = 0;
       this.addLog(`${p.name} がアドオンの予約を取り消しました`);
       return this.onChange();
     }
-    if (!Number.isFinite(amt) || amt < st.addonMin || amt > st.addonMax) {
-      throw new Error(`アドオンは ${st.addonMin}〜${st.addonMax} の間で選んでください`);
+    const lim = this.addonLimits(p);
+    if (lim.max <= 0) throw new Error(`持ち点がバイインの上限(${this.settings.buyinMax})に達しているのでアドオンできません`);
+    if (!Number.isFinite(amt) || amt < lim.min || amt > lim.max) {
+      throw new Error(`${lim.rebuy ? "バイイン" : "アドオン"}は ${lim.min}〜${lim.max} の間で選んでください`);
     }
     if (p.inHand && this.isBetting()) {
       p.pendingAddon = amt;
       this.addLog(`${p.name} が +${amt} のアドオンを予約(このハンドの後に追加)`);
     } else {
-      this.applyAddon(p, amt);
+      this.applyAddon(p, amt, lim.rebuy);
     }
     this.onChange();
   }
 
-  applyAddon(p, amt) {
-    p.chips += amt;
+  applyAddon(p, amt, rebuy = false) {
     p.pendingAddon = 0;
+    // 予約していた場合、ハンドの結果で持ち点が変わっているので上限に合わせる
+    amt = Math.min(amt, this.settings.buyinMax - p.chips);
+    if (amt <= 0) { this.addLog(`${p.name} のアドオンは上限に達していたため追加しませんでした`); return; }
+    p.chips += amt;
     this.stats[p.id].bought += amt;
-    this.addLog(`${p.name} が ${amt} をアドオン`);
-  }
-
-  rebuy(playerId) {
-    return this.addon(playerId, this.settings.stack >= this.settings.addonMin && this.settings.stack <= this.settings.addonMax ? this.settings.stack : this.settings.addonMax);
+    this.addLog(rebuy ? `${p.name} が ${amt} でバイインし直しました` : `${p.name} が ${amt} をアドオン`);
   }
 
   // ---------- ホスト操作 ----------
@@ -298,11 +326,10 @@ class Table {
     const changes = [];
     if (s.game !== before.game) changes.push(`ゲーム: ${GAMES[s.game].name}`);
     if (s.sb !== before.sb || s.bb !== before.bb) changes.push(`ブラインド ${s.sb}/${s.bb}`);
-    if (s.stack !== before.stack) changes.push(`補充額 ${s.stack}`);
+    if (s.buyinMin !== before.buyinMin || s.buyinMax !== before.buyinMax) changes.push(`バイイン ${s.buyinMin}〜${s.buyinMax}`);
     if (s.actionSec !== before.actionSec) changes.push(`持ち時間 ${s.actionSec ? s.actionSec + "秒" : "無制限"}`);
     if (s.levelMinutes !== before.levelMinutes) changes.push(`ブラインドアップ ${s.levelMinutes ? s.levelMinutes + "分ごと" : "なし"}`);
     if (s.allowRebuy !== before.allowRebuy) changes.push(`アドオン ${s.allowRebuy ? "あり" : "なし"}`);
-    if (s.addonMin !== before.addonMin || s.addonMax !== before.addonMax) changes.push(`アドオン ${s.addonMin}〜${s.addonMax}`);
     if (s.runItTwice !== before.runItTwice) changes.push(`ランイットトワイス ${RIT_MODES[s.runItTwice]}`);
     if (changes.length) this.addLog(`設定変更(次のハンドから): ${changes.join("、")}`);
     if (this.isBetting() && s.actionSec !== before.actionSec && this.toAct >= 0) this.startTimer();
@@ -905,6 +932,8 @@ class Table {
       paused: this.paused,
       mySeat: me,
       legal: me >= 0 ? this.legalActions(me) : null,
+      addon: me >= 0 ? this.addonLimits(this.seats[me]) : null,
+      needBuyin: this.needsBuyin(playerId),
       canShow: me >= 0 && this.canShow(me),
       canStart: !this.isBetting() && (this.stage === "waiting" || this.paused) && this.canStart(),
       lastResult: this.lastResult && { winners: this.lastResult.winners, winSeats: this.lastResult.winSeats },

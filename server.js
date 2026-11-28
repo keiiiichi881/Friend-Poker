@@ -91,21 +91,26 @@ function createServer(opts = {}) {
       return name;
     };
 
-    async function enter(code, playerId, name) {
+    // 部屋に入る。初めての人はバイイン額を選ぶまで観戦扱い
+    async function enter(code, playerId, name, buyin) {
       const room = await getRoom(code);
       if (!room) throw new Error("部屋が見つかりません");
       if (joined && joined.code !== code) leaveSocket();
-      room.table.sit(playerId, name);
-      const p = room.table.seats[room.table.findSeat(playerId)];
-      p.connected = true;
+      const t = room.table;
+      const need = t.needsBuyin(playerId);
+      if (!need || buyin !== undefined) {
+        t.sit(playerId, name, buyin);
+        t.seats[t.findSeat(playerId)].connected = true;
+      }
       room.sockets.set(socket.id, playerId);
       room.emptySince = 0;
       socket.join(code);
-      joined = { code, playerId };
+      joined = { code, playerId, name };
       socket.emit("chatHistory", room.chat);
       broadcast(code);
       scheduleSave(code);
-      return { code };
+      const seated = t.findSeat(playerId) >= 0;
+      return { code, needBuyin: !seated, buyinMin: t.settings.buyinMin, buyinMax: t.settings.buyinMax };
     }
 
     function leaveSocket() {
@@ -121,16 +126,17 @@ function createServer(opts = {}) {
     socket.on("create", guard(async (d) => {
       const name = cleanName(d.name);
       if (!d.playerId) throw new Error("プレイヤーIDがありません");
-      const table = new Table({ stack: d.stack, bb: d.bb, game: d.game, addonMin: d.addonMin, addonMax: d.addonMax }, tableOpts);
+      const table = new Table({ bb: d.bb, game: d.game, buyinMin: d.buyinMin, buyinMax: d.buyinMax, stack: d.buyinMin }, tableOpts);
+      table.hostId = String(d.playerId); // 部屋を作った人がホスト
       const code = await makeCode();
       attach(code, table);
-      return enter(code, String(d.playerId), name);
+      return enter(code, String(d.playerId), name, d.buyin);
     }));
 
     socket.on("join", guard(async (d) => {
       const name = cleanName(d.name);
       if (!d.playerId) throw new Error("プレイヤーIDがありません");
-      return enter(String(d.code || "").trim().toUpperCase(), String(d.playerId), name);
+      return enter(String(d.code || "").trim().toUpperCase(), String(d.playerId), name, d.buyin);
     }));
 
     const withRoom = (fn) => guard(async (d) => {
@@ -145,7 +151,12 @@ function createServer(opts = {}) {
       if (!table.startHand(true)) throw new Error("チップを持った人が2人以上必要です");
     }));
     socket.on("action", withRoom(({ table }, d) => table.act(joined.playerId, d)));
-    socket.on("rebuy", withRoom(({ table }) => table.rebuy(joined.playerId)));
+    socket.on("sit", withRoom((room, d) => {
+      const t = room.table;
+      t.sit(joined.playerId, joined.name, d.buyin);
+      t.seats[t.findSeat(joined.playerId)].connected = true;
+      t.onChange();
+    }));
     socket.on("addon", withRoom(({ table }, d) => table.addon(joined.playerId, d.amount)));
     socket.on("rit", withRoom(({ table }, d) => table.voteRit(joined.playerId, !!d.yes)));
     socket.on("show", withRoom(({ table }) => table.showCards(joined.playerId)));
