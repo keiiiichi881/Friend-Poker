@@ -27,6 +27,7 @@ const HAND_NAMES_JA = {
   Pair: "ワンペア",
   "High Card": "ハイカード",
 };
+const cardText = (c) => (c[0] === "T" ? "10" : c[0]) + ({ s: "♠", h: "♥", d: "♦", c: "♣" })[c[1]];
 const jaName = (h) => HAND_NAMES_JA[h.name] || h.name;
 
 function newDeck() {
@@ -185,6 +186,15 @@ class Table {
     this.nextTimer = null;
     this.onChange = () => {};
     this.onHandEnd = () => {};
+    this.onGameEnd = () => {};
+    // ゲーム(終了ボタンで区切られる1回分)
+    this.gameId = opts.gameId || null;
+    this.gameStartedAt = Date.now();
+    this.ended = false;
+    this.endRequested = false;
+    this.lastGame = null;
+    this.participants = [];   // このゲームで1ハンドでも参加した人
+    this.highlights = { maxPot: null, sevenDeuce: [] };
     this.timerSpan = 0;
   }
 
@@ -214,6 +224,7 @@ class Table {
   }
 
   sit(playerId, name, buyin) {
+    if (this.ended && this.findSeat(playerId) < 0) throw new Error("このゲームは終了しました。ホストが新しいゲームを始めるまでお待ちください");
     const existing = this.findSeat(playerId);
     if (existing >= 0) {
       const p = this.seats[existing];
@@ -289,6 +300,7 @@ class Table {
   }
 
   addon(playerId, amount) {
+    if (this.ended) throw new Error("このゲームは終了しました");
     const i = this.findSeat(playerId);
     if (i < 0) throw new Error("着席していません");
     const p = this.seats[i];
@@ -445,6 +457,7 @@ class Table {
 
   // ---------- ハンド開始 ----------
   canStart() {
+    if (this.ended) return false;
     return this.seats.filter((p) => p && p.chips > 0 && !p.leaving && !p.sittingOut && !p.sitOutNext).length >= 2;
   }
 
@@ -469,7 +482,7 @@ class Table {
     if (this.isBetting()) return false;
     clearTimeout(this.nextTimer);
     if (manual) this.paused = false;
-    if (this.paused) return false;
+    if (this.paused || this.ended) return false;
     this.seats.forEach((p, i) => { if (p && p.leaving) this.removeSeat(i); });
     if (!this.canStart()) {
       this.stage = "waiting";
@@ -534,6 +547,9 @@ class Table {
       if (p && p.inHand) this.cur.players.push({ id: p.id, name: p.name, seat: i, cards: p.hand.slice(), start: p.chips + p.totalBet, end: 0 });
     });
     this.stage = "preflop";
+    if (!this.participants) this.participants = [];
+    for (const hp of this.cur.players) if (!this.participants.includes(hp.id)) this.participants.push(hp.id);
+    this.recordStep("カードが配られました");
     this.currentBet = this.bb;
     this.minRaise = this.bb;
     this.toAct = this.nextIndex(bbIdx, (p) => this.canAct(p));
@@ -625,6 +641,7 @@ class Table {
     p.acted = true;
     if (!auto) p.timeouts = 0;
     p.lastAction = p.allIn && label !== "フォールド" ? "オールイン" : label;
+    this.recordStep(this.lastLine());
     this.afterAction(i);
     this.onChange();
   }
@@ -672,8 +689,35 @@ class Table {
     this.deck.pop(); // バーンカード
     const n = this.stage === "flop" ? 3 : 1;
     for (let k = 0; k < n; k++) this.board.push(this.deck.pop());
+    for (const p of this.seats) if (p && !p.folded && !p.allIn) p.lastAction = null;
+    this.recordStep(`${{ flop: "フロップ", turn: "ターン", river: "リバー" }[this.stage]}: ${this.board.slice(this.stage === "flop" ? 0 : -1).map(cardText).join(" ")}`);
     this.toAct = this.nextIndex(this.dealer, (p) => this.canAct(p));
     this.startTimer();
+  }
+
+  // ---------- 再生用の記録 ----------
+  // ハンドの各場面(誰が何をしたか、チップ、ボード)を記録して、あとで動画のように再生できるようにする
+  recordStep(caption, reveal = false) {
+    if (!this.cur || this.cur.done) return;
+    if (!this.cur.steps) this.cur.steps = [];
+    const prevReveal = this.cur.steps.length ? this.cur.steps[this.cur.steps.length - 1].r : 0;
+    this.cur.steps.push({
+      c: caption,
+      st: this.stage,
+      b: this.board.slice(),
+      b2: this.board2 ? this.board2.slice() : null,
+      p: this.potTotal(),
+      r: reveal || prevReveal ? 1 : 0,
+      s: this.cur.players.map((hp) => {
+        const q = this.seats[hp.seat];
+        if (!q || q.id !== hp.id) return [hp.seat, 0, 0, "", 1];
+        return [hp.seat, q.chips, q.bet, q.lastAction || "", q.folded ? 1 : 0];
+      }),
+    });
+  }
+
+  lastLine() {
+    return this.log[this.log.length - 1] || "";
   }
 
   // ---------- オールイン後の自動めくり・勝率・ランイットトワイス ----------
@@ -685,6 +729,7 @@ class Table {
     this.runout = { twice: false, base: this.board.length, run: 1 };
     for (const p of alive) this.cur.shown[p.id] = true;
     this.addLog("オールイン! 手札を公開します");
+    this.recordStep("オールイン! 手札を公開", true);
     const mode = this.settings.runItTwice;
     if (this.board.length < 5 && mode === "always") {
       this.runout.twice = true;
@@ -742,6 +787,7 @@ class Table {
       this.deck.pop(); // バーンカード
       for (let k = 0; k < n; k++) target.push(this.deck.pop());
       if (r.run === 1) this.stage = { 3: "flop", 4: "turn", 5: "river" }[target.length];
+      this.recordStep(`${r.run === 2 ? "2回目 " : ""}${{ 3: "フロップ", 4: "ターン", 5: "リバー" }[target.length]}: ${target.slice(target.length === 3 ? 0 : -1).map(cardText).join(" ")}`);
     } else if (r.run === 1 && r.twice) {
       r.run = 2;
       this.board2 = this.board.slice(0, r.base);
@@ -769,6 +815,9 @@ class Table {
     winner.chips += pot;
     this.addLog(`${winner.name} が ${pot} を獲得`);
     this.lastResult = { winners: [{ name: winner.name, amount: pot, handName: null }], shown: {}, winSeats: [this.seats.indexOf(winner)] };
+    for (const p of this.seats) if (p) p.bet = 0;
+    winner.lastAction = "WIN";
+    this.recordStep(`${winner.name} が ${pot} を獲得`);
     this.applySevenDeuce(true);
     this.endHand();
   }
@@ -839,6 +888,8 @@ class Table {
     const shown = {};
     this.seats.forEach((p, i) => { if (p && alive.includes(p)) { shown[i] = p.hand; this.cur.shown[p.id] = true; } });
     this.lastResult = { winners, shown, winSeats: [...won.keys()].map((p) => this.seats.indexOf(p)) };
+    for (const p of this.seats) if (p) { p.bet = 0; if (p.inHand && !p.folded) p.lastAction = won.has(p) ? "WIN" : ""; }
+    this.recordStep(winners.map((w) => `${w.run ? w.run + "回目 " : ""}${w.name} +${w.amount}${w.handName ? "(" + w.handName + ")" : ""}`).join(" / "), true);
     this.applySevenDeuce(false);
     this.endHand();
   }
@@ -876,6 +927,8 @@ class Table {
     if (results.length) {
       this.lastResult.sevenDeuce = results;
       this.cur.sevenDeuce = results.map((r) => ({ name: r.name, total: r.total }));
+      this.recordStep(`27ゲーム! ${results.map((r) => `${r.name} が全員から ${r.each} ずつ`).join(" / ")}`, !bluff);
+      for (const r of results) this.highlights.sevenDeuce.push({ no: this.handNo, name: r.name, each: r.each, bluff: r.bluff });
     }
   }
 
@@ -910,7 +963,16 @@ class Table {
           if (p.tbCards < st.tbCards) p.tbCards++;
         }
       }
+      const pot = this.potTotal();
+      const top = this.lastResult.winners[0];
+      if (top && (!this.highlights.maxPot || pot > this.highlights.maxPot.amount)) {
+        this.highlights.maxPot = { no: this.handNo, name: top.name, amount: pot, handName: top.handName || null };
+      }
       try { this.onHandEnd(this.cur); } catch (e) { console.error(e); }
+    }
+    if (this.endRequested) {
+      for (const p of this.seats) if (p) p.pendingAddon = 0;
+      return this.finalizeGame();
     }
     for (const p of this.seats) if (p && p.pendingAddon) this.applyAddon(p, p.pendingAddon);
     this.scheduleNext();
@@ -969,13 +1031,82 @@ class Table {
     clearTimeout(this.nextTimer);
   }
 
+  // ---------- ゲーム終了 ----------
+  endGame(playerId) {
+    this.requireHost(playerId);
+    if (this.ended) throw new Error("このゲームはもう終了しています");
+    if (this.isBetting()) {
+      this.endRequested = true;
+      this.addLog("ホストがゲーム終了を選びました。このハンドが終わったら終了します");
+      this.onChange();
+      return;
+    }
+    this.finalizeGame();
+  }
+
+  cancelEnd(playerId) {
+    this.requireHost(playerId);
+    if (!this.endRequested || this.ended) return;
+    this.endRequested = false;
+    this.addLog("ゲーム終了を取り消しました");
+    this.onChange();
+  }
+
+  finalizeGame() {
+    clearTimeout(this.timer);
+    clearTimeout(this.nextTimer);
+    this.ended = true;
+    this.endRequested = false;
+    this.stage = "ended";
+    this.toAct = -1;
+    this.lastGame = this.gameSummary();
+    this.addLog("ゲームを終了しました");
+    try { this.onGameEnd(this.lastGame); } catch (e) { console.error(e); }
+    this.onChange();
+  }
+
+  // このゲームの集計(ID付き。外に出すときは viewer に合わせて変換する)
+  gameSummary() {
+    return {
+      gameId: this.gameId,
+      game: this.settings.game,
+      sb: this.settings.sb,
+      bb: this.settings.bb,
+      hands: this.handNo,
+      startedAt: this.gameStartedAt,
+      endedAt: this.ended ? Date.now() : null,
+      players: this.leaderboard(true),
+      highlights: this.highlights,
+    };
+  }
+
+  newGame(playerId, gameId) {
+    this.requireHost(playerId);
+    if (!this.ended) throw new Error("先にゲームを終了してください");
+    this.seats = new Array(MAX_SEATS).fill(null);
+    Object.assign(this, {
+      stats: {}, history: [], handNo: 0, dealer: -1, board: [], board2: null, lastResult: null,
+      level: 0, levelStartedAt: 0, ended: false, endRequested: false, lastGame: null, stage: "waiting",
+      gameId, gameStartedAt: Date.now(), participants: [], highlights: { maxPot: null, sevenDeuce: [] }, paused: false,
+    });
+    this.addLog("新しいゲームが始まりました。バイインして着席してください");
+    this.onChange();
+  }
+
+  summaryFor(sum, playerId) {
+    if (!sum) return null;
+    return { ...sum, players: sum.players.map(({ id, ...r }) => ({ ...r, isMe: id === playerId })) };
+  }
+
   // ---------- 収支・履歴 ----------
-  leaderboard() {
+  leaderboard(withIds = false) {
     return Object.entries(this.stats).map(([id, st]) => {
       const i = this.findSeat(id);
       const p = this.seats[i];
       const chips = p ? p.chips + (this.isBetting() ? p.totalBet : 0) : st.final || 0;
-      return { name: st.name, chips, bought: st.bought, net: chips - st.bought, seated: !!p };
+      const row = { name: st.name, chips, bought: st.bought, net: chips - st.bought, seated: !!p };
+      if (withIds) row.id = id;
+      return row;
     }).sort((a, b) => b.net - a.net);
   }
 
@@ -1006,6 +1137,8 @@ class Table {
       levelStartedAt: this.levelStartedAt,
       stats,
       history: this.history.slice(-20),
+      gameId: this.gameId, gameStartedAt: this.gameStartedAt, ended: this.ended, lastGame: this.lastGame,
+      participants: this.participants, highlights: this.highlights,
       // ハンド途中で保存された場合は、そのハンドで出したチップを戻した状態で保存する
       seats: this.seats.map((p) => p && !p.leaving && {
         id: p.id, name: p.name, chips: p.chips + (betting ? p.totalBet : 0),
@@ -1020,7 +1153,11 @@ class Table {
       hostId: snap.hostId, handNo: snap.handNo || 0, dealer: snap.dealer ?? -1,
       level: snap.level || 0, levelStartedAt: snap.levelStartedAt || 0,
       stats: snap.stats || {}, history: snap.history || [],
+      gameId: snap.gameId || opts.gameId || null, gameStartedAt: snap.gameStartedAt || Date.now(),
+      ended: !!snap.ended, lastGame: snap.lastGame || null, participants: snap.participants || [],
+      highlights: snap.highlights || { maxPot: null, sevenDeuce: [] },
     });
+    if (t.ended) t.stage = "ended";
     (snap.seats || []).forEach((s, i) => {
       if (!s) return;
       t.seats[i] = {
@@ -1077,6 +1214,11 @@ class Table {
       log: this.log.slice(-20),
       seq: this.seq,
       leaderboard: this.leaderboard(),
+      gameId: this.gameId,
+      gameStartedAt: this.gameStartedAt,
+      ended: this.ended,
+      endRequested: this.endRequested,
+      lastGame: this.summaryFor(this.lastGame, playerId),
       seats: this.seats.map((p, i) => p && {
         name: p.name,
         chips: p.chips,

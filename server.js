@@ -21,6 +21,22 @@ function checkPassword(password, user) {
 // 日本時間の日付 (YYYY-MM-DD)
 const jstDay = (t = Date.now()) => new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10);
 
+// ハンドの記録を、見る人に合わせて変換する(見せていない他人の手札は隠す、IDは出さない)
+function handFor(h, viewerId) {
+  return {
+    no: h.no, game: h.game, sb: h.sb, bb: h.bb, t: h.t, board: h.board || [], board2: h.board2 || null,
+    winners: h.winners || [], sevenDeuce: h.sevenDeuce || null, actions: h.actions || [], steps: h.steps || [],
+    players: (h.players || []).map((p) => ({
+      name: p.name, seat: p.seat, start: p.start, end: p.end, isMe: p.id === viewerId,
+      cards: (h.shown && h.shown[p.id]) || p.id === viewerId ? p.cards : null,
+    })),
+  };
+}
+function summaryFor(sum, viewerId) {
+  if (!sum) return null;
+  return { ...sum, players: (sum.players || []).map(({ id, ...r }) => ({ ...r, isMe: id === viewerId })) };
+}
+
 const STAMPS = ["👍", "😂", "😱", "🔥", "🤔", "👏", "😭", "🙏", "ナイスハンド!", "GG", "早く〜", "やられた…", "オールインだ!", "ナイスフォールド"];
 
 function createServer(opts = {}) {
@@ -62,12 +78,31 @@ function createServer(opts = {}) {
     }, opts.saveDelayMs ?? 1500);
   }
 
+  function saveGameRecord(code, table, status) {
+    if (!table.gameId) return;
+    const summary = table.gameSummary();
+    store.saveGame({
+      id: table.gameId, room: code, status, startedAt: table.gameStartedAt,
+      endedAt: status === "ended" ? summary.endedAt || Date.now() : null,
+      players: table.participants || [], summary,
+    }).catch((e) => console.error("ゲームの保存エラー:", e.message));
+  }
+
   function attach(code, table) {
+    if (!table.gameId) table.gameId = crypto.randomUUID();
+    table.onGameEnd = () => { if ((table.participants || []).length) saveGameRecord(code, table, "ended"); };
     const room = { table, sockets: new Map(), chat: [], emptySince: 0, saveTimer: null };
     rooms.set(code, room);
     table.onChange = () => { broadcast(code); scheduleSave(code); };
     // ログインしている人の成績を、ハンドごとに通算成績へ記録
     table.onHandEnd = (h) => {
+      // ハンドの記録(動画再生用)とゲームの集計を保存
+      if (table.gameId) {
+        const { done, ...data } = h;
+        void done;
+        store.saveHand(table.gameId, h.no, data).catch((e) => console.error("ハンドの保存エラー:", e.message));
+        saveGameRecord(code, table, "playing");
+      }
       const day = jstDay();
       const rows = h.players.filter((p) => p.id.startsWith("u:"))
         .map((p) => ({ userId: p.id.slice(2), day, net: p.end - p.start, hands: 1 }));
@@ -258,6 +293,44 @@ function createServer(opts = {}) {
     socket.on("settings", withRoom(({ table }, d) => table.updateSettings(joined.playerId, d)));
     socket.on("pause", withRoom(({ table }, d) => table.setPaused(joined.playerId, d.paused)));
     socket.on("history", withRoom(({ table }) => ({ history: table.historyFor(joined.playerId) })));
+
+    // ---------- ゲーム終了・新しいゲーム ----------
+    socket.on("endGame", withRoom(({ table }) => table.endGame(joined.playerId)));
+    socket.on("cancelEnd", withRoom(({ table }) => table.cancelEnd(joined.playerId)));
+    socket.on("newGame", withRoom(({ table }) => table.newGame(joined.playerId, crypto.randomUUID())));
+
+    // ---------- 過去のゲームとハンド履歴 ----------
+    const viewerOf = (d) => {
+      if (user) return "u:" + user.id;
+      const pid = String(d.playerId || "");
+      if (!pid || pid.startsWith("u:")) throw new Error("ログインし直してください");
+      return pid;
+    };
+    socket.on("games", guard(async (d) => {
+      const vid = viewerOf(d);
+      const list = await store.listGames(vid, 50);
+      return {
+        games: list.map((g) => {
+          const sum = summaryFor(g.summary, vid);
+          const me = sum.players.find((p) => p.isMe);
+          return { id: g.id, room: g.room, status: g.status, startedAt: g.startedAt, endedAt: g.endedAt, summary: sum, myNet: me ? me.net : null };
+        }),
+      };
+    }));
+    socket.on("gameHands", guard(async (d) => {
+      const vid = viewerOf(d);
+      const id = String(d.gameId || "");
+      const g = await store.getGame(id);
+      // 進行中で、まだ記録がないゲームは、部屋にいる人なら空の一覧を返す
+      const inRoom = joined && rooms.get(joined.code) && rooms.get(joined.code).table.gameId === id;
+      if (!g && !inRoom) throw new Error("ゲームが見つかりません");
+      if (g && !g.players.includes(vid) && !inRoom) throw new Error("このゲームには参加していません");
+      const hands = g ? await store.listHands(id) : [];
+      return {
+        game: g ? { id: g.id, room: g.room, status: g.status, startedAt: g.startedAt, endedAt: g.endedAt, summary: summaryFor(g.summary, vid) } : null,
+        hands: hands.map((h) => handFor(h, vid)).reverse(),
+      };
+    }));
 
     socket.on("kick", withRoom((room, d) => {
       const kickedId = room.table.kick(joined.playerId, Number(d.seat));

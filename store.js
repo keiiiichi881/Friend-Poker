@@ -6,8 +6,26 @@ function memoryStore() {
   const users = new Map();     // id -> { id, display, hash, salt }
   const sessions = new Map();  // token -> userId
   const daily = new Map();     // `${userId}|${day}` -> { userId, day, net, hands }
+  const games = new Map();     // gameId -> { id, room, status, startedAt, endedAt, players, summary }
+  const hands = new Map();     // gameId -> Map(no -> data)
+  const clone = (x) => JSON.parse(JSON.stringify(x));
   return {
     kind: "memory",
+
+    async saveGame(g) { games.set(g.id, clone(g)); },
+    async getGame(id) { const g = games.get(id); return g ? clone(g) : null; },
+    async listGames(playerId, limit = 50) {
+      return [...games.values()].filter((g) => g.players.includes(playerId))
+        .sort((a, b) => b.startedAt - a.startedAt).slice(0, limit).map(clone);
+    },
+    async saveHand(gameId, no, data) {
+      if (!hands.has(gameId)) hands.set(gameId, new Map());
+      hands.get(gameId).set(no, JSON.stringify(data));
+    },
+    async listHands(gameId) {
+      const m = hands.get(gameId);
+      return m ? [...m.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => JSON.parse(v)) : [];
+    },
     async load(code) { const v = rooms.get(code); return v ? JSON.parse(v) : null; },
     async save(code, data) { rooms.set(code, JSON.stringify(data)); },
     async exists(code) { return rooms.has(code); },
@@ -67,6 +85,14 @@ function postgresStore(url) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
     await pool.query(`CREATE TABLE IF NOT EXISTS poker_sessions (
       token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS poker_games (
+      id TEXT PRIMARY KEY, room TEXT NOT NULL, status TEXT NOT NULL, started_at TIMESTAMPTZ NOT NULL,
+      ended_at TIMESTAMPTZ, players JSONB NOT NULL, summary JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS poker_hands (
+      game_id TEXT NOT NULL, no INT NOT NULL, data JSONB NOT NULL, PRIMARY KEY (game_id, no))`);
+    // 1年より前のゲームとハンドは削除
+    await pool.query(`DELETE FROM poker_hands WHERE game_id IN (SELECT id FROM poker_games WHERE started_at < now() - interval '365 days')`);
+    await pool.query(`DELETE FROM poker_games WHERE started_at < now() - interval '365 days'`);
     await pool.query(`CREATE TABLE IF NOT EXISTS poker_user_daily (
       user_id TEXT NOT NULL, day DATE NOT NULL, net BIGINT NOT NULL DEFAULT 0, hands INT NOT NULL DEFAULT 0,
       PRIMARY KEY (user_id, day))`);
@@ -89,6 +115,34 @@ function postgresStore(url) {
     async exists(code) {
       const r = await q("SELECT 1 FROM poker_rooms WHERE code = $1", [code]);
       return r.rowCount > 0;
+    },
+
+    async saveGame(g) {
+      await q(`INSERT INTO poker_games (id, room, status, started_at, ended_at, players, summary, updated_at)
+        VALUES ($1, $2, $3, to_timestamp($4 / 1000.0), CASE WHEN $5::BIGINT IS NULL THEN NULL ELSE to_timestamp($5 / 1000.0) END, $6, $7, now())
+        ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, ended_at = EXCLUDED.ended_at,
+        players = EXCLUDED.players, summary = EXCLUDED.summary, updated_at = now()`,
+        [g.id, g.room, g.status, g.startedAt, g.endedAt || null, JSON.stringify(g.players), JSON.stringify(g.summary)]);
+    },
+    async getGame(id) {
+      const r = await q(`SELECT id, room, status, (EXTRACT(EPOCH FROM started_at) * 1000)::BIGINT AS "startedAt",
+        (EXTRACT(EPOCH FROM ended_at) * 1000)::BIGINT AS "endedAt", players, summary FROM poker_games WHERE id = $1`, [id]);
+      const g = r.rows[0];
+      return g ? { ...g, startedAt: Number(g.startedAt), endedAt: g.endedAt === null ? null : Number(g.endedAt) } : null;
+    },
+    async listGames(playerId, limit = 50) {
+      const r = await q(`SELECT id, room, status, (EXTRACT(EPOCH FROM started_at) * 1000)::BIGINT AS "startedAt",
+        (EXTRACT(EPOCH FROM ended_at) * 1000)::BIGINT AS "endedAt", players, summary FROM poker_games
+        WHERE players ? $1 ORDER BY started_at DESC LIMIT $2`, [playerId, limit]);
+      return r.rows.map((g) => ({ ...g, startedAt: Number(g.startedAt), endedAt: g.endedAt === null ? null : Number(g.endedAt) }));
+    },
+    async saveHand(gameId, no, data) {
+      await q(`INSERT INTO poker_hands (game_id, no, data) VALUES ($1, $2, $3)
+        ON CONFLICT (game_id, no) DO UPDATE SET data = EXCLUDED.data`, [gameId, no, JSON.stringify(data)]);
+    },
+    async listHands(gameId) {
+      const r = await q("SELECT data FROM poker_hands WHERE game_id = $1 ORDER BY no", [gameId]);
+      return r.rows.map((x) => x.data);
     },
 
     async createUser(u) {
