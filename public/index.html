@@ -515,8 +515,10 @@ function renderAcct() {
   if (me_user) {
     box.innerHTML = `<div class="who">👤 <b>${esc(me_user.display)}</b> でログイン中 <span class="note" style="margin:0">(ID: ${esc(me_user.id)})</span></div>
       <div class="row"><button class="ghost" id="renameBtn">表示名を変更</button><button class="ghost" id="logoutBtn">ログアウト</button></div>
-      <div class="row"><button class="ghost" id="rankBtn">🏆 通算ランキング</button><button class="ghost" id="gamesBtn">📜 過去のゲーム</button></div>`;
+      <div class="row"><button class="ghost" id="rankBtn">🏆 通算ランキング</button><button class="ghost" id="gamesBtn">📜 過去のゲーム</button></div>
+      ${me_user.isAdmin ? `<div class="row"><button class="ghost" id="adminBtn" style="border:1px solid #f0b35a">🛠 開発者メニュー</button></div>` : ""}`;
     $("nameBox").classList.add("hidden");
+    if ($("adminBtn")) $("adminBtn").onclick = showAdmin;
     $("renameBtn").onclick = showRename;
     $("logoutBtn").onclick = async () => {
       if (!confirm("ログアウトしますか？")) return;
@@ -706,7 +708,15 @@ function render() {
       <button id="epBtn">結果を見る</button>`;
     $("epBtn").onclick = () => showResult(state.lastGame, { gameId: state.gameId, room: state.code, live: true });
   }
-  $("lastBar").classList.toggle("hidden", !(s.endRequested && !s.ended));
+  const lb2 = $("lastBar");
+  const left = s.endsAt ? s.endsAt - Date.now() : Infinity;
+  if (s.endRequested && !s.ended) {
+    lb2.textContent = s.endReason === "time" ? "このハンドで最後です(開始から12時間たちました)" : "このハンドで最後です(ホストがゲーム終了を選びました)";
+    lb2.classList.remove("hidden");
+  } else if (!s.ended && left < 30 * 60 * 1000) {
+    lb2.textContent = `あと${Math.max(1, Math.ceil(left / 60000))}分でゲームが終了します(開始から12時間)`;
+    lb2.classList.remove("hidden");
+  } else lb2.classList.add("hidden");
   $("paused").textContent = s.paused ? "⏸ 一時停止中(このハンドの後で止まります)" : "";
   if (s.paused && !["preflop","flop","turn","river"].includes(s.stage)) $("paused").textContent = "⏸ 一時停止中";
 
@@ -1070,10 +1080,14 @@ $("endBtn").onclick = () => {
 // ================= ゲームの結果 =================
 function showResult(sum, ctx = {}) {
   if (!sum) return;
+  const F = sum.fee;
   const rows = sum.players.map((p, i) => `<tr class="${p.isMe ? "me" : ""}">
     <td style="text-align:left;color:${i === 0 ? "var(--gold)" : "var(--muted)"};font-weight:900">${i + 1}</td>
-    <td style="text-align:left;font-weight:700">${esc(p.name)}${p.isMe ? "(あなた)" : ""}${p.seated ? "" : ' <span class="meta" style="font-size:10px;font-weight:400">退席</span>'}</td>
-    <td>${fmtN(p.bought)}</td><td>${fmtN(p.chips)}</td><td class="${netCls(p.net)}">${signN(p.net)}</td></tr>`).join("");
+    <td style="text-align:left;font-weight:700">${esc(p.name)}${p.isMe ? "(あなた)" : ""}
+      ${p.isDev ? `<span style="display:block;font-size:10px;font-weight:400;color:#f0b35a">開発者${p.notPlaying ? "・不参加" : ""}</span>` : p.seated ? "" : ' <span class="meta" style="font-size:10px;font-weight:400">退席</span>'}</td>
+    <td>${fmtN(p.bought)}</td><td>${fmtN(p.chips)}</td>
+    ${F ? `<td style="color:${p.fee > 0 ? "var(--green)" : "#f0b35a"};font-weight:700">${p.fee ? signN(p.fee) : "0"}</td>` : ""}
+    <td class="${netCls(p.net)}">${signN(p.net)}</td></tr>`).join("");
   const hl = [];
   const H = sum.highlights || {};
   if (H.maxPot) hl.push({ no: H.maxPot.no, t: `最大ポット #${H.maxPot.no} ・ ${esc(H.maxPot.name)} が ${fmtN(H.maxPot.amount)} を獲得`, sub: H.maxPot.handName || "" });
@@ -1082,13 +1096,44 @@ function showResult(sum, ctx = {}) {
     <div style="text-align:center"><span class="badge2 ${sum.endedAt ? "done" : "live"}" style="${sum.endedAt ? "background:var(--gold);color:#0d1f17" : ""}">${sum.endedAt ? "ゲーム終了" : "進行中"}</span>
       <div class="meta" style="margin-top:6px">${fmtDate(sum.startedAt)} ${fmtTime(sum.startedAt)}〜${sum.endedAt ? fmtTime(sum.endedAt) : ""} ・ 部屋 ${esc(ctx.room || "")}</div></div>
     <div class="statGrid"><div><small>時間</small>${fmtDur(sum.startedAt, sum.endedAt)}</div><div><small>ハンド</small>${sum.hands}</div><div><small>ブラインド</small>${sum.sb}/${sum.bb}</div></div>
-    <table class="lb"><tr><th style="text-align:left">#</th><th style="text-align:left">名前</th><th>購入額</th><th>最終</th><th>収支</th></tr>${rows}</table>
-    <p class="note">収支 = 最終チップ − 購入額(バイインとアドオンの合計)。合計は0になります。</p>
+    ${sum.endReason === "time" ? `<p class="note" style="text-align:center;color:#ffcc80">開始から12時間たったため、自動で終了しました</p>` : ""}
+    <div style="overflow-x:auto"><table class="lb" style="font-size:13px"><tr><th style="text-align:left">#</th><th style="text-align:left">名前</th><th>購入額</th><th>最終</th>${F ? `<th style="color:#f0b35a">手数料</th>` : ""}<th>収支</th></tr>${rows}</table></div>
+    ${F ? `<div style="background:rgba(240,179,90,.1);border:1px solid rgba(240,179,90,.45);border-radius:12px;padding:10px 12px;font-size:12px;line-height:1.6;margin-top:10px">
+      ゲーム手数料 <b>1人${fmtN(F.amount)}</b> × ${F.count}人 = <b style="color:#f0b35a">${fmtN(F.total)}</b><br><span class="meta">開発者(${esc(F.receiverName)})の収支に入りました</span></div>` : ""}
+    <p class="note">収支 = 最終チップ − 購入額(バイインとアドオンの合計)${F ? " ± 手数料" : ""}。全員の収支の合計は0になります。</p>
     ${hl.length ? `<div style="font-weight:700;font-size:13px;margin-top:6px">このゲームのハイライト</div>
       ${hl.map((x) => `<button class="hl" data-no="${x.no}"><span class="playDot">${PLAY_SVG}</span><span style="flex:1;font-size:13px">${x.t}<br><span class="meta" style="font-size:11px">${esc(x.sub)}</span></span></button>`).join("")}` : ""}
     <div class="row" style="margin-top:14px"><button id="resHands">このゲームのハンド履歴を見る</button></div>`);
   $("resHands").onclick = () => showHands(ctx.gameId);
   $("sheetBody").querySelectorAll(".hl").forEach((b) => (b.onclick = () => replayByNo(ctx.gameId, Number(b.dataset.no))));
+}
+
+// ================= 開発者メニュー =================
+async function showAdmin() {
+  openModal("admin", "🛠 開発者メニュー", `<p class="note">読み込み中…</p>`);
+  const r = await send("adminGet");
+  if (r.error || modalKind !== "admin") return;
+  const month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
+  const all = r.receipts.reduce((a, x) => a + x.total, 0);
+  const mon = r.receipts.filter((x) => x.endedAt >= month.getTime()).reduce((a, x) => a + x.total, 0);
+  $("sheetBody").innerHTML = `
+    <div style="background:rgba(255,255,255,.05);border:2px solid var(--gold);border-radius:16px;padding:14px;text-align:center">
+      <div class="meta">受け取った手数料の合計(${esc(r.fee.receiverName || r.fee.receiverId || "")})</div>
+      <div style="font-size:30px;font-weight:900;color:var(--gold)">${fmtN(all)}</div>
+      <div class="meta">今月 ${signN(mon)} ・ ${r.receipts.length}ゲーム</div></div>
+    <h4 style="margin:16px 0 4px">ゲーム手数料</h4>
+    <div class="setRow"><label>手数料</label><select id="feeOn"><option value="1" ${r.fee.enabled ? "selected" : ""}>あり</option><option value="0" ${r.fee.enabled ? "" : "selected"}>なし</option></select></div>
+    <div class="setRow"><label>1人あたり</label><input id="feeAmt" type="number" min="0" value="${r.fee.amount}"></div>
+    <div class="row"><button id="feeSave">保存する</button></div>
+    <p class="note">ゲーム終了時(ホストの終了、12時間の自動終了)に、参加者全員から記録し、${esc(r.fee.receiverName || "")} の収支に入ります。チップは動かさず、結果の表だけに反映します。次に終了するゲームから適用されます。</p>
+    <h4 style="margin:16px 0 4px">受け取り履歴</h4>
+    ${r.receipts.length ? r.receipts.map((x) => `<div style="display:flex;gap:8px;padding:7px 0;border-bottom:1px solid #2c4537;font-size:12px">
+      <span class="meta" style="width:80px">${fmtDate(x.endedAt)} ${fmtTime(x.endedAt)}</span><span style="flex:1">部屋 ${esc(x.room)}(${x.count}人 × ${fmtN(x.amount)})</span><b class="plus">+${fmtN(x.total)}</b></div>`).join("")
+      : `<p class="note">まだありません</p>`}`;
+  $("feeSave").onclick = async () => {
+    const s2 = await send("adminSetFee", { enabled: $("feeOn").value === "1", amount: $("feeAmt").value });
+    if (!s2.error) toast("手数料の設定を保存しました");
+  };
 }
 
 // ================= 過去のゲーム =================
@@ -1309,6 +1354,7 @@ function showSettings(refreshOnly) {
       <div class="setRow"><label>ランイットトワイス</label>${RIT_LABEL[st.runItTwice]}</div>
       <div class="setRow"><label>タイムバンク</label>${st.tbCards ? `${st.tbCards}枚 × ${st.tbSec}秒${st.tbRecover ? `(${st.tbRecover}ハンドごとに1枚回復)` : ""}` : "なし"}</div>
       <div class="setRow"><label>27ゲーム</label>${st.sevenDeuce ? `オン(1人 ${st.sdBB}BB)` : "オフ"}</div>
+      <div class="setRow"><label>ゲーム時間</label>最初のハンドから12時間で自動終了</div>
       <h4 style="margin:18px 0 4px">プレイヤー</h4>${players}`);
     $("toLook").onclick = showLook;
     return;
@@ -1435,6 +1481,11 @@ setInterval(() => {
   });
   const rl = $("ritLeft");
   if (rl && state.ritVote) rl.textContent = `(残り${Math.max(0, Math.ceil((state.ritVote.deadline - Date.now()) / 1000))}秒)`;
+  const lb3 = $("lastBar");
+  if (state.endsAt && !state.endRequested && !state.ended) {
+    const left = state.endsAt - Date.now();
+    if (left < 30 * 60 * 1000) { lb3.textContent = `あと${Math.max(1, Math.ceil(left / 60000))}分でゲームが終了します(開始から12時間)`; lb3.classList.remove("hidden"); }
+  }
   const lt = $("lvTimer");
   if (lt && state.nextLevelAt) {
     const sec = Math.max(0, Math.floor((state.nextLevelAt - Date.now()) / 1000));
