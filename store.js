@@ -9,8 +9,11 @@ function memoryStore() {
   const games = new Map();     // gameId -> { id, room, status, startedAt, endedAt, players, summary }
   const hands = new Map();     // gameId -> Map(no -> data)
   const clone = (x) => JSON.parse(JSON.stringify(x));
+  const config = new Map();
   return {
     kind: "memory",
+    async getConfig(key) { return config.has(key) ? clone(config.get(key)) : null; },
+    async setConfig(key, value) { config.set(key, clone(value)); },
 
     async saveGame(g) { games.set(g.id, clone(g)); },
     async getGame(id) { const g = games.get(id); return g ? clone(g) : null; },
@@ -85,6 +88,7 @@ function postgresStore(url) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
     await pool.query(`CREATE TABLE IF NOT EXISTS poker_sessions (
       token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS poker_config (key TEXT PRIMARY KEY, value JSONB NOT NULL)`);
     await pool.query(`CREATE TABLE IF NOT EXISTS poker_games (
       id TEXT PRIMARY KEY, room TEXT NOT NULL, status TEXT NOT NULL, started_at TIMESTAMPTZ NOT NULL,
       ended_at TIMESTAMPTZ, players JSONB NOT NULL, summary JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
@@ -117,6 +121,13 @@ function postgresStore(url) {
       return r.rowCount > 0;
     },
 
+    async getConfig(key) {
+      const r = await q("SELECT value FROM poker_config WHERE key = $1", [key]);
+      return r.rows[0] ? r.rows[0].value : null;
+    },
+    async setConfig(key, value) {
+      await q(`INSERT INTO poker_config (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [key, JSON.stringify(value)]);
+    },
     async saveGame(g) {
       await q(`INSERT INTO poker_games (id, room, status, started_at, ended_at, players, summary, updated_at)
         VALUES ($1, $2, $3, to_timestamp($4 / 1000.0), CASE WHEN $5::BIGINT IS NULL THEN NULL ELSE to_timestamp($5 / 1000.0) END, $6, $7, now())

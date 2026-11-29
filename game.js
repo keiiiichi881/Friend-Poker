@@ -190,6 +190,8 @@ class Table {
     // ゲーム(終了ボタンで区切られる1回分)
     this.gameId = opts.gameId || null;
     this.gameStartedAt = Date.now();
+    this.maxGameMs = opts.maxGameMs ?? 12 * 3600 * 1000; // 開始(最初のハンド)から12時間で自動終了
+    this.endReason = null;
     this.ended = false;
     this.endRequested = false;
     this.lastGame = null;
@@ -483,6 +485,12 @@ class Table {
     clearTimeout(this.nextTimer);
     if (manual) this.paused = false;
     if (this.paused || this.ended) return false;
+    if (this.handNo > 0 && this.timeUp()) {
+      this.endReason = "time";
+      this.addLog("開始から12時間たったため、ゲームを終了します");
+      this.finalizeGame();
+      return false;
+    }
     this.seats.forEach((p, i) => { if (p && p.leaving) this.removeSeat(i); });
     if (!this.canStart()) {
       this.stage = "waiting";
@@ -490,6 +498,7 @@ class Table {
       return false;
     }
     this.applyLevel();
+    if (this.handNo === 0) this.gameStartedAt = Date.now(); // ゲームの開始時刻 = 最初のハンド
     this.handNo++;
     this.deck = newDeck();
     this.board = [];
@@ -1059,14 +1068,62 @@ class Table {
     this.endRequested = false;
     this.stage = "ended";
     this.toAct = -1;
-    this.lastGame = this.gameSummary();
+    this.lastGame = this.gameSummary(true);
     this.addLog("ゲームを終了しました");
     try { this.onGameEnd(this.lastGame); } catch (e) { console.error(e); }
     this.onChange();
   }
 
+  // ---------- 12時間の自動終了 ----------
+  endsAt() {
+    return this.handNo > 0 && this.maxGameMs ? this.gameStartedAt + this.maxGameMs : 0;
+  }
+
+  timeUp() {
+    const e = this.endsAt();
+    return !!e && Date.now() >= e;
+  }
+
+  // 定期的に呼ばれる。時間になったら、ハンド中なら終了を予約、そうでなければ終了
+  checkTimeLimit() {
+    if (this.ended || !this.timeUp()) return;
+    if (this.isBetting()) {
+      if (!this.endRequested) {
+        this.endRequested = true;
+        this.endReason = "time";
+        this.addLog("開始から12時間たったため、このハンドで終了します");
+        this.onChange();
+      }
+      return;
+    }
+    this.endReason = "time";
+    this.addLog("開始から12時間たったため、ゲームを終了します");
+    this.finalizeGame();
+  }
+
+  // ---------- ゲーム手数料 ----------
+  // 終了時に参加者全員から決まった額を記録し(持ち点と関係なく)、開発者の収支に入れる。チップは動かさない
+  applyFee(players) {
+    const f = this.opts.getFee ? this.opts.getFee() : null;
+    if (!f || !f.enabled || !f.amount || !f.receiverId) return { players, fee: null };
+    const rid = "u:" + f.receiverId;
+    const payers = players.filter((p) => p.id !== rid && p.bought > 0);
+    if (!payers.length) return { players, fee: null };
+    const total = f.amount * payers.length;
+    let dev = players.find((p) => p.id === rid);
+    const out = players.map((p) => {
+      const fee = p.id === rid ? total : payers.includes(p) ? -f.amount : 0;
+      return { ...p, fee, net: p.chips - p.bought + fee, isDev: p.id === rid };
+    });
+    if (!dev) out.push({ id: rid, name: f.receiverName || f.receiverId, chips: 0, bought: 0, fee: total, net: total, seated: false, isDev: true, notPlaying: true });
+    out.sort((a, b) => b.net - a.net);
+    return { players: out, fee: { amount: f.amount, count: payers.length, total, receiverId: rid, receiverName: f.receiverName || f.receiverId } };
+  }
+
   // このゲームの集計(ID付き。外に出すときは viewer に合わせて変換する)
-  gameSummary() {
+  gameSummary(final = false) {
+    const base = this.leaderboard(true);
+    const { players, fee } = final ? this.applyFee(base) : { players: base, fee: null };
     return {
       gameId: this.gameId,
       game: this.settings.game,
@@ -1075,7 +1132,9 @@ class Table {
       hands: this.handNo,
       startedAt: this.gameStartedAt,
       endedAt: this.ended ? Date.now() : null,
-      players: this.leaderboard(true),
+      players,
+      fee,
+      endReason: this.endReason,
       highlights: this.highlights,
     };
   }
@@ -1087,7 +1146,7 @@ class Table {
     Object.assign(this, {
       stats: {}, history: [], handNo: 0, dealer: -1, board: [], board2: null, lastResult: null,
       level: 0, levelStartedAt: 0, ended: false, endRequested: false, lastGame: null, stage: "waiting",
-      gameId, gameStartedAt: Date.now(), participants: [], highlights: { maxPot: null, sevenDeuce: [] }, paused: false,
+      gameId, gameStartedAt: Date.now(), participants: [], highlights: { maxPot: null, sevenDeuce: [] }, paused: false, endReason: null,
     });
     this.addLog("新しいゲームが始まりました。バイインして着席してください");
     this.onChange();
@@ -1137,7 +1196,7 @@ class Table {
       levelStartedAt: this.levelStartedAt,
       stats,
       history: this.history.slice(-20),
-      gameId: this.gameId, gameStartedAt: this.gameStartedAt, ended: this.ended, lastGame: this.lastGame,
+      gameId: this.gameId, gameStartedAt: this.gameStartedAt, ended: this.ended, lastGame: this.lastGame, endReason: this.endReason,
       participants: this.participants, highlights: this.highlights,
       // ハンド途中で保存された場合は、そのハンドで出したチップを戻した状態で保存する
       seats: this.seats.map((p) => p && !p.leaving && {
@@ -1154,7 +1213,7 @@ class Table {
       level: snap.level || 0, levelStartedAt: snap.levelStartedAt || 0,
       stats: snap.stats || {}, history: snap.history || [],
       gameId: snap.gameId || opts.gameId || null, gameStartedAt: snap.gameStartedAt || Date.now(),
-      ended: !!snap.ended, lastGame: snap.lastGame || null, participants: snap.participants || [],
+      ended: !!snap.ended, lastGame: snap.lastGame || null, participants: snap.participants || [], endReason: snap.endReason || null,
       highlights: snap.highlights || { maxPot: null, sevenDeuce: [] },
     });
     if (t.ended) t.stage = "ended";
@@ -1216,6 +1275,8 @@ class Table {
       leaderboard: this.leaderboard(),
       gameId: this.gameId,
       gameStartedAt: this.gameStartedAt,
+      endsAt: this.ended ? 0 : this.endsAt(),
+      endReason: this.endReason,
       ended: this.ended,
       endRequested: this.endRequested,
       lastGame: this.summaryFor(this.lastGame, playerId),

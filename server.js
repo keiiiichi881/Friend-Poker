@@ -42,7 +42,21 @@ const STAMPS = ["👍", "😂", "😱", "🔥", "🤔", "👏", "😭", "🙏", 
 function createServer(opts = {}) {
   const app = express();
   const store = opts.store || makeStore();
-  const tableOpts = opts.table || {};
+  // 開発者: Render の環境変数 ADMIN_IDS にログインIDをカンマ区切りで。先頭の人がゲーム手数料を受け取る
+  const adminIds = String(opts.adminIds ?? process.env.ADMIN_IDS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const isAdmin = (u) => !!u && adminIds.includes(u.id);
+  const fee = { enabled: true, amount: 50, receiverId: adminIds[0] || null, receiverName: null };
+  (async () => {
+    try {
+      const saved = await store.getConfig("fee");
+      if (saved) Object.assign(fee, { enabled: !!saved.enabled, amount: Number(saved.amount) || 0 });
+      if (fee.receiverId) {
+        const u = await store.getUser(fee.receiverId);
+        fee.receiverName = u ? u.display : fee.receiverId;
+      }
+    } catch (e) { console.error("手数料設定の読み込みエラー:", e.message); }
+  })();
+  const tableOpts = { ...(opts.table || {}), getFee: () => fee };
 
   // 画面ファイル(index.html)の場所を探す
   const indexFile = ["public/index.html", "Public/index.html", "index.html", "public/public/index.html"]
@@ -80,11 +94,12 @@ function createServer(opts = {}) {
 
   function saveGameRecord(code, table, status) {
     if (!table.gameId) return;
-    const summary = table.gameSummary();
+    const summary = status === "ended" && table.lastGame ? table.lastGame : table.gameSummary();
     store.saveGame({
       id: table.gameId, room: code, status, startedAt: table.gameStartedAt,
       endedAt: status === "ended" ? summary.endedAt || Date.now() : null,
-      players: table.participants || [], summary,
+      // 手数料を受け取る開発者は、遊んでいなくても「過去のゲーム」に出るようにする
+      players: [...new Set([...(table.participants || []), ...(summary.fee ? [summary.fee.receiverId] : [])])], summary,
     }).catch((e) => console.error("ゲームの保存エラー:", e.message));
   }
 
@@ -169,7 +184,7 @@ function createServer(opts = {}) {
     async function startSession(u) {
       const token = crypto.randomBytes(24).toString("hex");
       await store.createSession(token, u.id);
-      user = { id: u.id, display: u.display };
+      user = { id: u.id, display: u.display, isAdmin: isAdmin(u) };
       return { token, user };
     }
     socket.on("register", guard(async (d) => {
@@ -180,6 +195,7 @@ function createServer(opts = {}) {
       if (password.length < 6) throw new Error("パスワードは6文字以上にしてください");
       const display = cleanName(d.display);
       await store.createUser({ id, display, ...hashPassword(password) });
+      if (fee.receiverId === id) fee.receiverName = display;
       return startSession({ id, display });
     }));
     socket.on("login", guard(async (d) => {
@@ -193,17 +209,36 @@ function createServer(opts = {}) {
       const uid = d.token ? await store.getSession(String(d.token)) : null;
       const u = uid ? await store.getUser(uid) : null;
       if (!u) { user = null; return { user: null }; }
-      user = { id: u.id, display: u.display };
+      user = { id: u.id, display: u.display, isAdmin: isAdmin(u) };
       return { user };
     }));
     socket.on("logout", guard(async (d) => {
       if (d.token) await store.deleteSession(String(d.token));
       user = null;
     }));
+    // ---------- 開発者メニュー ----------
+    socket.on("adminGet", guard(async () => {
+      if (!isAdmin(user)) throw new Error("開発者だけが使えます");
+      const games = fee.receiverId ? await store.listGames("u:" + fee.receiverId, 200) : [];
+      const receipts = games.filter((g) => g.status === "ended" && g.summary && g.summary.fee)
+        .map((g) => ({ room: g.room, endedAt: g.endedAt || g.startedAt, count: g.summary.fee.count, amount: g.summary.fee.amount, total: g.summary.fee.total }));
+      return { fee: { enabled: fee.enabled, amount: fee.amount, receiverName: fee.receiverName, receiverId: fee.receiverId }, receipts };
+    }));
+    socket.on("adminSetFee", guard(async (d) => {
+      if (!isAdmin(user)) throw new Error("開発者だけが使えます");
+      const amount = Math.floor(Number(d.amount));
+      if (!Number.isFinite(amount) || amount < 0 || amount > 1000000) throw new Error("手数料は0〜1,000,000で入れてください");
+      fee.enabled = !!d.enabled;
+      fee.amount = amount;
+      await store.setConfig("fee", { enabled: fee.enabled, amount: fee.amount });
+      return { fee: { enabled: fee.enabled, amount: fee.amount } };
+    }));
+
     socket.on("rename", guard(async (d) => {
       if (!user) throw new Error("ログインしていません");
       const display = cleanName(d.display);
       await store.setDisplay(user.id, display);
+      if (fee.receiverId === user.id) fee.receiverName = display;
       user.display = display;
       // 座っている部屋の名前も変える
       const pid = "u:" + user.id;
@@ -385,6 +420,12 @@ function createServer(opts = {}) {
   });
 
   // 誰もいない部屋は30分でメモリから外す(保存先には残る)
+  // 12時間の自動終了を確認(30秒ごと)
+  const clock = setInterval(() => {
+    for (const room of rooms.values()) { try { room.table.checkTimeLimit(); } catch (e) { console.error(e); } }
+  }, opts.clockMs ?? 30000);
+  clock.unref();
+
   const sweeper = setInterval(() => {
     for (const [code, room] of rooms) {
       if (room.emptySince && Date.now() - room.emptySince > 30 * 60 * 1000 && !room.table.isBetting()) {
