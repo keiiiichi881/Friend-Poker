@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <meta name="theme-color" content="#0d1f17">
 <title>フレンドポーカー</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&display=swap" rel="stylesheet">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -57,16 +59,29 @@
   #result { margin-top: 4px; font-size: 13px; min-height: 18px; }
   #paused { margin-top: 4px; font-size: 12px; color: #ffcc80; }
 
-  .card { width: 42px; height: 60px; border-radius: 6px; background: #fff; color: #111; flex: none;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    font-weight: 800; font-size: 17px; line-height: 1; box-shadow: 0 2px 4px rgba(0,0,0,.4); }
-  .card .s { font-size: 18px; }
+  /* カード: ロイヤル・ブルー(本物のトランプと同じ配置、白地に細い金の枠、裏面は濃紺) */
+  .card { position: relative; width: 42px; height: 60px; border-radius: 6px; background: #fff; color: #111; flex: none; box-sizing: border-box;
+    border: 1px solid #d9d9d9; display: flex; align-items: center; justify-content: center; overflow: hidden;
+    font-family: "Playfair Display", Georgia, "Times New Roman", serif; line-height: 1; box-shadow: 0 2px 5px rgba(0,0,0,.45); }
+  .card::after { content: ""; position: absolute; inset: 3px; border: 1px solid rgba(201,164,61,.6); border-radius: 4px; pointer-events: none; }
+  .card .ix { position: absolute; left: 3px; top: 3px; display: flex; flex-direction: column; align-items: center; font-size: 13px; font-weight: 900; z-index: 1; }
+  .card .ix i { font-style: normal; font-size: 10px; margin-top: 1px; }
+  .card .ix.br { left: auto; top: auto; right: 3px; bottom: 3px; transform: rotate(180deg); }
+  .card .pip { font-size: 22px; margin-top: 2px; }
   .card.red { color: #c62828; }
-  .card.back { background: repeating-linear-gradient(45deg, #8b2332 0 5px, #a8303f 5px 10px); border: 2px solid #fff; }
-  .card.sm { width: 30px; height: 43px; font-size: 13px; }
-  .card.sm .s { font-size: 13px; }
-  .card.xs { width: 23px; height: 34px; font-size: 11px; border-radius: 4px; }
-  .card.xs .s { font-size: 11px; }
+  .card.back { background: radial-gradient(circle, rgba(220,226,240,.5) 1px, transparent 1.4px) 0 0 / 6px 6px, #13285c; border: 2px solid #c9a43d; }
+  .card.back::after { inset: 4px; border-color: rgba(220,226,240,.35); }
+  .card.sm { width: 30px; height: 43px; border-radius: 5px; }
+  .card.sm::after { inset: 2px; }
+  .card.sm .ix { left: 2px; top: 2px; font-size: 11px; }
+  .card.sm .ix i { font-size: 9px; }
+  .card.sm .ix.br { display: none; }
+  .card.sm .pip { position: absolute; right: 3px; bottom: 2px; font-size: 14px; margin: 0; }
+  .card.xs { width: 23px; height: 34px; border-radius: 4px; }
+  .card.xs::after { display: none; }
+  .card.xs .ix { position: static; font-size: 11px; }
+  .card.xs .ix i { font-size: 10px; }
+  .card.xs .ix.br, .card.xs .pip { display: none; }
   .card.deal { animation: deal .35s ease-out both; }
   .card.flip { animation: flip .45s ease-out both; }
   @keyframes deal { from { transform: translateY(-60px) scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -100,9 +115,13 @@
   @keyframes bub { 0% { opacity: 0; transform: translate(-50%, 10px); } 10%, 80% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
 
   #me { display: flex; align-items: center; gap: 8px; justify-content: center; padding: 4px 12px; min-height: 76px; }
-  #me .card { width: 50px; height: 72px; font-size: 21px; }
-  #me .card .s { font-size: 22px; }
-  #me.four .card { width: 44px; height: 64px; font-size: 18px; }
+  #me .card { width: 54px; height: 78px; border-radius: 7px; }
+  #me .card .ix { font-size: 16px; left: 4px; top: 4px; }
+  #me .card .ix i { font-size: 12px; }
+  #me .card .ix.br { right: 4px; bottom: 4px; }
+  #me .card .pip { font-size: 30px; }
+  #me.four .card { width: 46px; height: 66px; }
+  #me.four .card .pip { font-size: 24px; }
   #meInfo { font-size: 13px; color: var(--muted); }
 
   #actions { padding: 8px 10px 14px; background: rgba(0,0,0,.3); min-height: 70px; }
@@ -113,7 +132,7 @@
   #raiseBox button { padding: 8px 9px; font-size: 12px; }
   #waitMsg { text-align: center; color: var(--muted); padding: 12px; font-size: 14px; }
 
-  .floatBtns { position: absolute; bottom: 6px; display: flex; gap: 6px; z-index: 4; }
+  .floatBtns { position: absolute; bottom: 6px; display: flex; gap: 6px; z-index: 5; }
   .badge { position: absolute; top: -5px; right: -5px; background: var(--red); color: #fff; border-radius: 9px;
     font-size: 10px; min-width: 17px; height: 17px; line-height: 17px; padding: 0 4px; }
   #log { position: absolute; left: 8px; bottom: 44px; width: 260px; max-height: 50%; overflow: auto;
@@ -160,12 +179,11 @@
 
   /* ランイットトワイス・勝率 */
   #board2 { display: flex; gap: 4px; justify-content: center; margin-top: 6px; align-items: center; }
-  #board2 .card { width: 34px; height: 49px; font-size: 14px; }
-  #board2 .card .s { font-size: 14px; }
+  #board2 .card, #boardWrap.two #board .card { width: 34px; height: 49px; }
+  #board2 .card .ix.br, #boardWrap.two #board .card .ix.br { display: none; }
+  #board2 .card .pip, #boardWrap.two #board .card .pip { font-size: 17px; margin: 8px 0 0 6px; }
   .runLbl { font-size: 10px; color: var(--muted); width: 34px; text-align: right; margin-right: 2px; }
   #boardWrap.two #board { align-items: center; }
-  #boardWrap.two #board .card { width: 34px; height: 49px; font-size: 14px; }
-  #boardWrap.two #board .card .s { font-size: 14px; }
   .eq { display: inline-block; background: #1b3a8a; color: #fff; font-size: 11px; font-weight: 800; border-radius: 8px; padding: 1px 7px; white-space: nowrap; }
   .eq.lead { background: #2e7d32; }
   .ritBox { text-align: center; }
@@ -178,10 +196,10 @@
   body.felt-purple { --felt: #5b3a8a; --felt2: #3a235c; }
   body.felt-black { --felt: #333a3d; --felt2: #1b1f21; }
   body.felt-teal { --felt: #11787a; --felt2: #0a4d4f; }
-  body.back-blue .card.back { background: repeating-linear-gradient(45deg, #1f4f9c 0 5px, #2c63bd 5px 10px); }
-  body.back-black .card.back { background: repeating-linear-gradient(45deg, #222 0 5px, #3a3a3a 5px 10px); }
-  body.back-gold .card.back { background: repeating-linear-gradient(45deg, #a8862a 0 5px, #c9a43d 5px 10px); }
-  body.back-green .card.back { background: repeating-linear-gradient(45deg, #1f6b3a 0 5px, #2b8a4c 5px 10px); }
+  body.back-red .card.back, body.back-red .sqCover { background: radial-gradient(circle, rgba(255,220,220,.4) 1px, transparent 1.4px) 0 0 / 6px 6px, #6e1424; }
+  body.back-green .card.back, body.back-green .sqCover { background: radial-gradient(circle, rgba(220,240,226,.4) 1px, transparent 1.4px) 0 0 / 6px 6px, #14532d; }
+  body.back-black .card.back, body.back-black .sqCover { background: radial-gradient(circle, rgba(232,193,90,.45) 1px, transparent 1.4px) 0 0 / 6px 6px, #111; }
+  body.back-gold .card.back, body.back-gold .sqCover { background: radial-gradient(circle, rgba(255,255,255,.4) 1px, transparent 1.4px) 0 0 / 6px 6px, #9a7a22; }
   body.four .card.su-c { color: #15803d; }
   body.four .card.su-d { color: #1d4ed8; }
   body.big-cards .card .s { font-size: 120%; }
@@ -189,6 +207,7 @@
   .sw { width: 48px; height: 48px; border-radius: 12px; border: 3px solid transparent; cursor: pointer; padding: 0; }
   .sw.on { border-color: var(--gold); }
   .previewCards { display: flex; gap: 6px; margin: 6px 0 14px; }
+  .previewCards .card { width: 54px; height: 78px; } .previewCards .card .ix { font-size: 16px; } .previewCards .card .pip { font-size: 30px; }
   #installBox { display: none; }
   #installBox.show { display: block; }
 
@@ -231,8 +250,9 @@
     pointer-events: none; background: radial-gradient(circle, rgba(232,193,90,.35) 0%, rgba(0,0,0,.75) 70%); animation: cutBg 3.4s ease forwards; }
   @keyframes cutBg { 0% { opacity: 0; } 8% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
   #cutin .cards { display: flex; gap: 14px; perspective: 600px; }
-  #cutin .card { width: 96px; height: 136px; font-size: 40px; border-radius: 12px; animation: cutCard .9s cubic-bezier(.2,1.4,.4,1) both; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
-  #cutin .card .s { font-size: 42px; }
+  #cutin .card { width: 96px; height: 136px; border-radius: 12px; animation: cutCard .9s cubic-bezier(.2,1.4,.4,1) both; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+  #cutin .card .ix { font-size: 24px; left: 7px; top: 7px; } #cutin .card .ix i { font-size: 18px; }
+  #cutin .card .ix.br { right: 7px; bottom: 7px; } #cutin .card .pip { font-size: 56px; }
   #cutin .card:nth-child(2) { animation-delay: .15s; }
   @keyframes cutCard { 0% { transform: rotateY(540deg) scale(.2); opacity: 0; } 100% { transform: rotateY(0) scale(1); opacity: 1; } }
   #cutin .title { margin-top: 22px; font-size: 44px; font-weight: 900; color: var(--gold); letter-spacing: 3px; font-style: italic;
@@ -301,6 +321,27 @@
   #rpLog button.past { color: var(--muted); }
   #rpLog button.cur { background: rgba(232,193,90,.18); color: var(--gold); font-weight: 700; }
 
+  /* カードをしぼる */
+  .sq, .meCards { display: flex; gap: 8px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+  .sqCard { position: relative; border-radius: 7px; }
+  .sqCover { position: absolute; left: 0; right: 0; top: 0; height: 100%; box-sizing: border-box; border-radius: 7px; border: 2px solid #c9a43d; z-index: 3;
+    background: radial-gradient(circle, rgba(220,226,240,.5) 1px, transparent 1.4px) 0 0 / 6px 6px, #13285c; transition: height .25s ease-out; }
+  .sqCover::after { content: ""; position: absolute; left: -2px; right: -2px; bottom: -8px; height: 8px; background: linear-gradient(to bottom, rgba(0,0,0,.45), transparent); }
+  .sqHint { font-size: 11px; color: var(--muted); text-align: center; width: 100%; margin-top: 4px; }
+  #meWrap { display: flex; flex-direction: column; align-items: center; }
+  .meCards { transition: transform .25s ease-out, opacity .25s; }
+  .meCards.dragging, .sq.dragging .sqCover { transition: none; }
+
+  /* ゲーム終了の表示 */
+  #endPanel { position: absolute; left: 50%; top: 46%; transform: translate(-50%,-50%); width: min(260px, 72%); z-index: 4;
+    background: rgba(8,20,14,.9); border: 2px solid var(--gold); border-radius: 18px; padding: 16px 14px 14px; text-align: center; }
+  #endPanel .t { font-size: 19px; font-weight: 900; letter-spacing: 1px; margin-top: 4px; }
+  #endPanel .m { font-size: 12px; color: var(--muted); margin: 4px 0 6px; }
+  #endPanel button { width: 100%; margin-top: 8px; }
+  #lastBar { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); z-index: 4; background: rgba(216,68,58,.92); color: #fff;
+    border-radius: 12px; padding: 7px 12px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  @media (max-width: 440px) { header { gap: 4px; padding: 8px 8px; } button.icon { padding: 6px 7px; } header .info { min-width: 84px; } }
+
   #toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); background: #000d; padding: 8px 14px;
     border-radius: 10px; font-size: 13px; z-index: 30; max-width: 90%; }
 </style>
@@ -354,8 +395,6 @@
     <button class="icon" id="lbBtn" title="収支表">📊</button>
     <button class="icon" id="histBtn" title="ハンド履歴">🕘</button>
     <button class="icon" id="setBtn" title="設定">⚙️</button>
-    <button class="icon" id="lookBtn" title="見た目">🎨</button>
-    <button class="icon" id="soundBtn" title="音">🔊</button>
     <button class="icon" id="leaveBtn" title="退出">🚪</button>
   </header>
   <div id="tableWrap">
@@ -367,6 +406,8 @@
       <div id="paused"></div>
     </div>
     <div id="seats"></div>
+    <div id="endPanel" class="hidden"></div>
+    <div id="lastBar" class="hidden">このハンドで最後です(ホストがゲーム終了を選びました)</div>
     <div class="floatBtns" style="left:8px"><button class="icon" id="logBtn">ログ</button><button class="icon" id="addonBtn">＋チップ</button><button class="icon" id="sitBtn2">☕ 離席</button></div>
     <div class="floatBtns" style="right:8px"><button class="icon" id="chatBtn">💬 チャット<span class="badge hidden" id="chatBadge"></span></button></div>
     <div id="log" class="hidden"></div>
@@ -428,7 +469,7 @@ function getName() {
 // ================= 効果音(ファイル不要・その場で合成) =================
 const Sound = {
   ctx: null,
-  on: store.get("sound") !== "off",
+  on: store.get("sound") === "on", // 効果音は最初はオフ(⚙️の「見た目と音」でオン)
   init() { if (!this.ctx) try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch {} if (this.ctx && this.ctx.state === "suspended") this.ctx.resume(); },
   tone(freq, dur, type = "sine", vol = 0.15, delay = 0) {
     if (!this.on || !this.ctx) return;
@@ -465,9 +506,7 @@ const Sound = {
   },
 };
 document.addEventListener("pointerdown", () => Sound.init(), { once: false });
-function updSoundBtn() { $("soundBtn").textContent = Sound.on ? "🔊" : "🔇"; }
-updSoundBtn();
-$("soundBtn").onclick = () => { Sound.on = !Sound.on; store.set("sound", Sound.on ? "on" : "off"); updSoundBtn(); };
+function setSound(on) { Sound.on = on; store.set("sound", on ? "on" : "off"); if (on) { Sound.init(); Sound.chip(); } }
 
 // ================= ログイン =================
 let me_user = null;
@@ -619,13 +658,17 @@ function cardHTML(c, cls = "") {
   if (!c) return `<div class="card back ${cls}"></div>`;
   const r = c[0] === "T" ? "10" : c[0];
   const red = c[1] === "h" || c[1] === "d";
-  return `<div class="card ${red ? "red" : ""} su-${c[1]} ${cls}"><div>${r}</div><div class="s">${SUITS[c[1]]}</div></div>`;
+  const su = SUITS[c[1]];
+  return `<div class="card ${red ? "red" : ""} su-${c[1]} ${cls}"><span class="ix">${r}<i>${su}</i></span><span class="pip">${su}</span><span class="ix br">${r}<i>${su}</i></span></div>`;
 }
 function seatPos(k, n) {
   const a = Math.PI / 2 + (k / n) * Math.PI * 2;
   const w = $("tableWrap").clientWidth || 400;
   const m = Math.min(20, 56 / w * 100); // 端の席が画面からはみ出さないように
-  return { x: Math.max(m, Math.min(100 - m, 50 + 41 * Math.cos(a))), y: 46 + 39 * Math.sin(a) };
+  // 縦長の画面では、一番下の席が左下のボタンと重ならないよう少し内側に
+  const h = $("tableWrap").clientHeight || 500;
+  const ry = h / w > 1.1 ? 34 : 39;
+  return { x: Math.max(m, Math.min(100 - m, 50 + 41 * Math.cos(a))), y: 45 + ry * Math.sin(a) };
 }
 
 function isLead(s, i) {
@@ -649,6 +692,21 @@ function render() {
   $("result").innerHTML = s.lastResult
     ? s.lastResult.winners.map((w) => `🏆 ${w.run ? w.run + "回目 " : ""}${esc(w.name)} +${w.amount}${w.handName ? "(" + w.handName + ")" : ""}`).join("<br>")
     : "";
+  // ゲーム終了の表示
+  const ep = $("endPanel");
+  ep.classList.toggle("hidden", !(s.ended && s.lastGame));
+  if (s.ended && s.lastGame && ep.dataset.g !== s.gameId) {
+    ep.dataset.g = s.gameId;
+    const g = s.lastGame, top = g.players[0], mi = g.players.findIndex((p) => p.isMe);
+    ep.innerHTML = `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#e8c15a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"></path><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"></path></svg>
+      <div class="t">ゲームが終了しました</div>
+      <div class="m">${g.hands}ハンド ・ ${fmtDur(g.startedAt, g.endedAt)}</div>
+      ${top ? `<div style="font-size:14px">1位 <b>${esc(top.name)}</b> <span class="${netCls(top.net)}">${signN(top.net)}</span></div>` : ""}
+      ${mi >= 0 ? `<div style="font-size:13px;color:#cfd9d2;margin-top:2px">あなた <span class="${netCls(g.players[mi].net)}">${signN(g.players[mi].net)}</span>(${mi + 1}位)</div>` : ""}
+      <button id="epBtn">結果を見る</button>`;
+    $("epBtn").onclick = () => showResult(state.lastGame, { gameId: state.gameId, room: state.code, live: true });
+  }
+  $("lastBar").classList.toggle("hidden", !(s.endRequested && !s.ended));
   $("paused").textContent = s.paused ? "⏸ 一時停止中(このハンドの後で止まります)" : "";
   if (s.paused && !["preflop","flop","turn","river"].includes(s.stage)) $("paused").textContent = "⏸ 一時停止中";
 
@@ -712,9 +770,15 @@ function render() {
   const meEl = $("me");
   meEl.classList.toggle("four", !!(me && me.cards && me.cards.length > 2));
   if (me && me.cards && me.cards.length) {
-    if (newHand || !meEl.dataset.hand || meEl.dataset.hand !== s.handNo + ":" + me.folded) {
-      meEl.innerHTML = me.cards.map((c) => cardHTML(c, newHand ? "deal" : "")).join("") + `<div id="meInfo"></div>`;
-      meEl.dataset.hand = s.handNo + ":" + me.folded;
+    const sq = squeezeActive(s, me);
+    const mkey = s.handNo + ":" + me.folded + ":" + (sq ? "sq" : "open");
+    if (newHand || !meEl.dataset.hand || meEl.dataset.hand !== mkey) {
+      meEl.innerHTML = sq
+        ? `<div id="meWrap"><div class="sq" id="sq">${me.cards.map((c) => `<div class="sqCard">${cardHTML(c)}<div class="sqCover"></div></div>`).join("")}</div>
+           <div class="sqHint">↑ 下から上へスワイプしてめくる</div></div><div id="meInfo"></div>`
+        : `<div class="meCards" id="meCards">${me.cards.map((c) => cardHTML(c, newHand ? "deal" : "")).join("")}</div><div id="meInfo"></div>`;
+      meEl.dataset.hand = mkey;
+      if (sq) setupSqueeze(); else setupFoldSwipe();
     }
     const info = $("meInfo");
     if (info) info.innerHTML = me.folded ? "フォールド済み"
@@ -1232,9 +1296,10 @@ function showSettings(refreshOnly) {
   const opt = (vals, cur, fmt) => vals.map((v) => `<option value="${v}" ${v === cur ? "selected" : ""}>${fmt(v)}</option>`).join("");
   const players = s.seats.map((p, i) => p && `<div class="plist"><span>${esc(p.name)}${p.isHost ? " 👑" : ""}${i === s.mySeat ? " (あなた)" : ""}</span>
     ${s.isHost && i !== s.mySeat ? `<button class="red" data-kick="${i}">キック</button>` : ""}</div>`).filter(Boolean).join("");
+  const lookRow = `<div class="row" style="margin:0 0 10px"><button class="ghost" id="toLook">🎨 見た目と音(自分の画面だけ)</button></div>`;
   if (!s.isHost) {
-    openModal("set", "部屋の設定", `
-      <p class="note">設定を変えられるのはホスト(👑 ${esc(s.hostName)})だけです。</p>
+    openModal("set", "部屋の設定", `${lookRow}
+      <p class="note">部屋の設定を変えられるのはホスト(👑 ${esc(s.hostName)})だけです。</p>
       <div class="setRow"><label>ゲーム</label>${esc(s.gameName)}</div>
       <div class="setRow"><label>ブラインド</label>${st.sb}/${st.bb}${s.level > 1 ? `(現在 ${s.sb}/${s.bb})` : ""}</div>
       <div class="setRow"><label>ブラインドアップ</label>${st.levelMinutes ? st.levelMinutes + "分ごとに2倍" : "なし"}</div>
@@ -1245,9 +1310,10 @@ function showSettings(refreshOnly) {
       <div class="setRow"><label>タイムバンク</label>${st.tbCards ? `${st.tbCards}枚 × ${st.tbSec}秒${st.tbRecover ? `(${st.tbRecover}ハンドごとに1枚回復)` : ""}` : "なし"}</div>
       <div class="setRow"><label>27ゲーム</label>${st.sevenDeuce ? `オン(1人 ${st.sdBB}BB)` : "オフ"}</div>
       <h4 style="margin:18px 0 4px">プレイヤー</h4>${players}`);
+    $("toLook").onclick = showLook;
     return;
   }
-  openModal("set", "部屋の設定(ホスト)", `
+  openModal("set", "部屋の設定(ホスト)", `${lookRow}
     <p class="note">変更は次のハンドから反映されます(持ち時間はすぐ)。</p>
     <div class="setRow"><label>ゲーム</label><select id="sGame">
       <option value="nlh" ${st.game === "nlh" ? "selected" : ""}>テキサスホールデム</option>
@@ -1267,6 +1333,7 @@ function showSettings(refreshOnly) {
     <div class="row"><button class="ghost" id="sPause">${s.paused ? "▶ 再開する" : "⏸ 一時停止(このハンドの後で止める)"}</button></div>
     <h4 style="margin:18px 0 4px">プレイヤー</h4>${players}
     <p class="note">キックされた人はハンド中ならフォールド扱いになります。</p>`);
+  $("toLook").onclick = showLook;
   $("sSave").onclick = async () => {
     const r = await send("settings", {
       game: $("sGame").value, sb: $("sSb").value, bb: $("sBb").value, levelMinutes: $("sLv").value,
@@ -1378,23 +1445,31 @@ setInterval(() => {
 // ================= 見た目の変更(この端末だけに保存) =================
 const LOOK = {
   felt: [["green", "#17583a"], ["blue", "#1d4f86"], ["teal", "#11787a"], ["red", "#8a2630"], ["purple", "#5b3a8a"], ["black", "#333a3d"]],
-  back: [["red", "#a8303f"], ["blue", "#2c63bd"], ["green", "#2b8a4c"], ["black", "#3a3a3a"], ["gold", "#c9a43d"]],
+  back: [["navy", "#13285c"], ["red", "#6e1424"], ["green", "#14532d"], ["black", "#111111"], ["gold", "#9a7a22"]],
 };
-let look = { felt: "green", back: "red", four: false };
-try { Object.assign(look, JSON.parse(store.get("look") || "{}")); } catch {}
+let look = { v: 2, felt: "green", back: "navy", four: false, squeeze: true };
+try {
+  const saved = JSON.parse(store.get("look") || "{}");
+  if (saved.v !== 2) { delete saved.back; saved.v = 2; } // カードのデザイン変更に合わせて裏面は濃紺に
+  Object.assign(look, saved);
+} catch {}
 function applyLook() {
   const b = document.body;
   b.className = b.className.split(" ").filter((c) => !/^(felt|back)-/.test(c) && c !== "four").join(" ");
   if (look.felt !== "green") b.classList.add("felt-" + look.felt);
-  if (look.back !== "red") b.classList.add("back-" + look.back);
+  if (look.back !== "navy") b.classList.add("back-" + look.back);
   if (look.four) b.classList.add("four");
   store.set("look", JSON.stringify(look));
 }
 applyLook();
 function showLook() {
   const sw = (kind) => LOOK[kind].map(([k, c]) => `<button class="sw ${look[kind] === k ? "on" : ""}" style="background:${c}" data-k="${kind}" data-v="${k}"></button>`).join("");
-  openModal("look", "テーブルの見た目", `
+  const onoff = (id, on) => `<div class="row" style="margin-top:6px"><button class="${on ? "" : "ghost"}" id="${id}1">オン</button><button class="${on ? "ghost" : ""}" id="${id}0">オフ</button></div>`;
+  openModal("look", "見た目と音", `
     <p class="note">この端末だけに保存されます(ほかの人の画面は変わりません)。</p>
+    <h4 style="margin:10px 0 0">効果音</h4>${onoff("snd", Sound.on)}
+    <h4 style="margin:14px 0 0">カードをしぼって見る</h4>${onoff("sqz", look.squeeze)}
+    <p class="note" style="margin-top:4px">オンにすると、手札が裏向きで配られます。下から上へスワイプしてめくり、めくった後に上へ強くスワイプするとフォールドです。</p>
     <h4 style="margin:10px 0 0">フェルトの色</h4><div class="swatches">${sw("felt")}</div>
     <h4 style="margin:10px 0 0">カードの裏面</h4><div class="swatches">${sw("back")}</div>
     <h4 style="margin:10px 0 0">カードの色</h4>
@@ -1407,8 +1482,72 @@ function showLook() {
   $("sheetBody").querySelectorAll(".sw").forEach((b) => (b.onclick = () => { look[b.dataset.k] = b.dataset.v; applyLook(); showLook(); }));
   $("deck2").onclick = () => { look.four = false; applyLook(); showLook(); };
   $("deck4").onclick = () => { look.four = true; applyLook(); showLook(); };
+  $("snd1").onclick = () => { setSound(true); showLook(); };
+  $("snd0").onclick = () => { setSound(false); showLook(); };
+  $("sqz1").onclick = () => { look.squeeze = true; applyLook(); showLook(); if (state) { $("me").dataset.hand = ""; render(); } };
+  $("sqz0").onclick = () => { look.squeeze = false; applyLook(); showLook(); if (state) { $("me").dataset.hand = ""; render(); } };
 }
-$("lookBtn").onclick = showLook;
+
+// ================= カードをしぼる・上へスワイプでフォールド =================
+const sqRevealed = {}; // handNo -> true(めくり終わった)
+function squeezeActive(s, me) {
+  const betting = ["preflop", "flop", "turn", "river"].includes(s.stage);
+  return look.squeeze && betting && me.inHand && !me.folded && !s.runout && !sqRevealed[s.gameId + ":" + s.handNo];
+}
+function setupSqueeze() {
+  const el = $("sq"); if (!el) return;
+  const covers = [...el.querySelectorAll(".sqCover")];
+  const H = el.querySelector(".sqCard").offsetHeight || 78;
+  let startY = null, prog = 0;
+  const set = (p) => covers.forEach((c) => (c.style.height = (100 - p * 100) + "%"));
+  el.onpointerdown = (e) => { startY = e.clientY; prog = 0; el.classList.add("dragging"); try { el.setPointerCapture(e.pointerId); } catch {} Sound.init(); };
+  el.onpointermove = (e) => {
+    if (startY === null) return;
+    prog = Math.max(0, Math.min(1, (startY - e.clientY) / (H * 1.15)));
+    set(prog);
+  };
+  el.onpointerup = el.onpointercancel = () => {
+    if (startY === null) return;
+    startY = null;
+    el.classList.remove("dragging");
+    if (prog >= 0.97) {
+      sqRevealed[state.gameId + ":" + state.handNo] = true;
+      Sound.deal(1);
+      $("me").dataset.hand = "";
+      render();
+    } else set(0); // 途中で離したら裏向きに戻る
+  };
+}
+function setupFoldSwipe() {
+  const el = $("meCards"); if (!el) return;
+  let startY = null, dy = 0;
+  const reset = () => { el.style.transform = ""; el.style.opacity = ""; };
+  el.onpointerdown = (e) => {
+    const s = state, me = s && s.mySeat >= 0 ? s.seats[s.mySeat] : null;
+    if (!me || me.folded || !me.inHand || !["preflop", "flop", "turn", "river"].includes(s.stage)) return;
+    startY = e.clientY; dy = 0; el.classList.add("dragging");
+    try { el.setPointerCapture(e.pointerId); } catch {}
+  };
+  el.onpointermove = (e) => {
+    if (startY === null) return;
+    dy = Math.max(0, Math.min(220, startY - e.clientY));
+    el.style.transform = `translateY(${-dy}px) rotate(${-dy / 40}deg)`;
+    el.style.opacity = String(1 - dy / 400);
+  };
+  el.onpointerup = el.onpointercancel = () => {
+    if (startY === null) return;
+    startY = null;
+    el.classList.remove("dragging");
+    const s = state;
+    if (dy < 90) return reset();
+    if (!s.legal) { reset(); return toast("自分の番になったらフォールドできます"); }
+    if (s.legal.canCheck && !confirm("チェックできますが、フォールドしますか？")) return reset();
+    el.style.transform = "translateY(-260px) rotate(-8deg)";
+    el.style.opacity = "0";
+    Sound.fold();
+    send("action", { type: "fold" }).then((r) => { if (r.error) reset(); });
+  };
+}
 
 // ================= ホーム画面に追加(PWA) =================
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
