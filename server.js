@@ -34,7 +34,9 @@ function handFor(h, viewerId) {
 }
 function summaryFor(sum, viewerId) {
   if (!sum) return null;
-  return { ...sum, players: (sum.players || []).map(({ id, ...r }) => ({ ...r, isMe: id === viewerId })) };
+  // ログインIDは外に出さない(手数料を受け取る開発者のIDも)
+  const fee = sum.fee ? (({ receiverId, ...f }) => f)(sum.fee) : sum.fee;
+  return { ...sum, fee, players: (sum.players || []).map(({ id, ...r }) => ({ ...r, isMe: id === viewerId })) };
 }
 
 const STAMPS = ["👍", "😂", "😱", "🔥", "🤔", "👏", "😭", "🙏", "ナイスハンド!", "GG", "早く〜", "やられた…", "オールインだ!", "ナイスフォールド"];
@@ -52,7 +54,7 @@ function createServer(opts = {}) {
       if (saved) Object.assign(fee, { enabled: !!saved.enabled, amount: Number(saved.amount) || 0 });
       if (fee.receiverId) {
         const u = await store.getUser(fee.receiverId);
-        fee.receiverName = u ? u.display : fee.receiverId;
+        fee.receiverName = u ? u.display : null;
       }
     } catch (e) { console.error("手数料設定の読み込みエラー:", e.message); }
   })();

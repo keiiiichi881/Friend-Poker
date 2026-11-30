@@ -1115,9 +1115,9 @@ class Table {
       const fee = p.id === rid ? total : payers.includes(p) ? -f.amount : 0;
       return { ...p, fee, net: p.chips - p.bought + fee, isDev: p.id === rid };
     });
-    if (!dev) out.push({ id: rid, name: f.receiverName || f.receiverId, chips: 0, bought: 0, fee: total, net: total, seated: false, isDev: true, notPlaying: true });
+    if (!dev) out.push({ id: rid, name: f.receiverName || "開発者", chips: 0, bought: 0, fee: total, net: total, seated: false, isDev: true, notPlaying: true });
     out.sort((a, b) => b.net - a.net);
-    return { players: out, fee: { amount: f.amount, count: payers.length, total, receiverId: rid, receiverName: f.receiverName || f.receiverId } };
+    return { players: out, fee: { amount: f.amount, count: payers.length, total, receiverId: rid, receiverName: f.receiverName || "開発者" } };
   }
 
   // このゲームの集計(ID付き。外に出すときは viewer に合わせて変換する)
@@ -1154,7 +1154,9 @@ class Table {
 
   summaryFor(sum, playerId) {
     if (!sum) return null;
-    return { ...sum, players: sum.players.map(({ id, ...r }) => ({ ...r, isMe: id === playerId })) };
+    // ログインIDは外に出さない(手数料を受け取る開発者のIDも)
+    const fee = sum.fee ? (({ receiverId, ...f }) => f)(sum.fee) : sum.fee;
+    return { ...sum, fee, players: sum.players.map(({ id, ...r }) => ({ ...r, isMe: id === playerId })) };
   }
 
   // ---------- 収支・履歴 ----------
