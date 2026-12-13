@@ -129,6 +129,8 @@
   #raiseBox { margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   #presets { flex-basis: 100%; display: flex; gap: 6px; }
   #presets button { flex: 1; }
+  #raiseBox .stepB { width: 42px; flex: none; font-size: 20px; padding: 4px 0; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  #raiseBox input[type=number] { width: 70px; text-align: center; }
   #raiseBox input[type=range] { flex: 1; padding: 0; accent-color: var(--gold); }
   #raiseBox input[type=number] { width: 86px; flex: none; padding: 8px; }
   #raiseBox button { padding: 8px 9px; font-size: 12px; }
@@ -883,8 +885,8 @@ function renderActions(s, me) {
   box.innerHTML = `${facing}
     ${L.canRaise && L.maxRaiseTo > L.minRaiseTo ? `<div id="raiseBox">
       <input type="range" id="rr" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" step="1" value="${L.minRaiseTo}">
-      <input type="number" id="rn" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" value="${L.minRaiseTo}">
-      <div id="presets">${[[0.33, "33%"], [0.66, "66%"], [0.75, "75%"], [1, "ポット"]].map(([f, t]) => `<button class="ghost" data-v="${clamp(s.currentBet + potAfterCall * f)}">${t}</button>`).join("")}</div>
+      <button class="ghost stepB" id="betMinus" aria-label="1BB減らす">−</button><input type="number" id="rn" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" value="${L.minRaiseTo}"><button class="ghost stepB" id="betPlus" aria-label="1BB増やす">＋</button>
+      <div id="presets">${(s.board.length ? [[0.33, "33%"], [0.66, "66%"], [0.75, "75%"], [1, "ポット"]] : [[0.33, "33%"], [0.75, "75%"], [1, "ポット"]]).map(([f, t]) => `<button class="ghost" data-v="${clamp(s.currentBet + potAfterCall * f)}">${t}</button>`).join("")}</div>
     </div>` : ""}
     <div class="row">
       <button class="red" id="foldBtn">フォールド</button>
@@ -908,7 +910,18 @@ function renderActions(s, me) {
     if (rr) {
       rr.oninput = () => set(rr.value);
       rn.onchange = () => set(rn.value);
-      box.querySelectorAll("#raiseBox button").forEach((b) => (b.onclick = () => set(b.dataset.v)));
+      box.querySelectorAll("#presets button").forEach((b) => (b.onclick = () => set(b.dataset.v)));
+      // ＋/− : 1BBずつ。長押しで連続
+      const step = Math.max(1, s.bb || 1);
+      const hold = (btn, dir) => {
+        let t1 = null, t2 = null;
+        const stop = () => { clearTimeout(t1); clearInterval(t2); t1 = t2 = null; };
+        const go = () => set(cur + dir * step);
+        btn.onpointerdown = (e) => { e.preventDefault(); stop(); go(); t1 = setTimeout(() => { t2 = setInterval(go, 90); }, 400); };
+        btn.onpointerup = btn.onpointerleave = btn.onpointercancel = stop;
+        btn.oncontextmenu = (e) => e.preventDefault();
+      };
+      hold($("betMinus"), -1); hold($("betPlus"), 1);
     }
     rb.onclick = () => send("action", cur === L.maxRaiseTo ? { type: "allin" } : { type: "raise", amount: cur });
     set(L.minRaiseTo);
