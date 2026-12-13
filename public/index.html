@@ -126,7 +126,9 @@
 
   #actions { padding: 8px 10px 14px; background: rgba(0,0,0,.3); min-height: 70px; }
   #actions .row { margin-top: 0; }
-  #raiseBox { margin-bottom: 8px; display: flex; gap: 6px; align-items: center; }
+  #raiseBox { margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #presets { flex-basis: 100%; display: flex; gap: 6px; }
+  #presets button { flex: 1; }
   #raiseBox input[type=range] { flex: 1; padding: 0; accent-color: var(--gold); }
   #raiseBox input[type=number] { width: 86px; flex: none; padding: 8px; }
   #raiseBox button { padding: 8px 9px; font-size: 12px; }
@@ -408,9 +410,8 @@
     <div id="seats"></div>
     <div id="endPanel" class="hidden"></div>
     <div id="lastBar" class="hidden">このハンドで最後です(ホストがゲーム終了を選びました)</div>
-    <div class="floatBtns" style="left:8px"><button class="icon" id="logBtn">ログ</button><button class="icon" id="addonBtn">＋チップ</button><button class="icon" id="sitBtn2">☕ 離席</button></div>
+    <div class="floatBtns" style="left:8px"><button class="icon" id="addonBtn">＋チップ</button><button class="icon" id="sitBtn2">☕ 離席</button></div>
     <div class="floatBtns" style="right:8px"><button class="icon" id="chatBtn">💬 チャット<span class="badge hidden" id="chatBadge"></span></button></div>
-    <div id="log" class="hidden"></div>
     <div id="chat" class="hidden">
       <div id="chatMsgs"></div>
       <div id="stamps"></div>
@@ -626,7 +627,6 @@ $("inviteBtn").onclick = async () => {
   try { await navigator.clipboard.writeText(url); toast("招待リンクをコピーしました"); }
   catch { prompt("このリンクを送ってください", url); }
 };
-$("logBtn").onclick = () => $("log").classList.toggle("hidden");
 
 socket.on("connect", async () => {
   // まずログイン状態を確認してから部屋に戻る
@@ -808,7 +808,6 @@ function render() {
       : me.equity !== null && me.equity !== undefined ? `<span class="eq ${isLead(s, s.mySeat) ? "lead" : ""}" style="font-size:14px;padding:3px 10px">勝率 ${me.equity}%</span>` : "";
   } else { meEl.innerHTML = `<div id="meInfo">${me ? "" : "観戦中"}</div>`; meEl.dataset.hand = ""; }
 
-  $("log").innerHTML = s.log.map(esc).join("<br>");
   if (!$("stamps").children.length && s.stamps) {
     $("stamps").innerHTML = s.stamps.map((t, i) => `<button type="button" data-i="${i}">${esc(t)}</button>`).join("");
     $("stamps").querySelectorAll("button").forEach((b) => (b.onclick = () => send("chat", { stamp: Number(b.dataset.i) })));
@@ -885,8 +884,7 @@ function renderActions(s, me) {
     ${L.canRaise && L.maxRaiseTo > L.minRaiseTo ? `<div id="raiseBox">
       <input type="range" id="rr" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" step="1" value="${L.minRaiseTo}">
       <input type="number" id="rn" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" value="${L.minRaiseTo}">
-      <button class="ghost" data-v="${clamp(s.currentBet + potAfterCall / 2)}">½ポット</button>
-      <button class="ghost" data-v="${clamp(s.currentBet + potAfterCall)}">ポット</button>
+      <div id="presets">${[[0.33, "33%"], [0.66, "66%"], [0.75, "75%"], [1, "ポット"]].map(([f, t]) => `<button class="ghost" data-v="${clamp(s.currentBet + potAfterCall * f)}">${t}</button>`).join("")}</div>
     </div>` : ""}
     <div class="row">
       <button class="red" id="foldBtn">フォールド</button>
