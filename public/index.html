@@ -540,16 +540,29 @@ function renderAcct() {
 function showAuth(mode) {
   const reg = mode === "register";
   openModal("auth", reg ? "新規登録" : "ログイン", `
-    <div class="formRow"><label class="small">ログインID(半角英数字と _ 、3〜16文字)</label><input id="aId" autocomplete="username" maxlength="16"></div>
-    <div class="formRow"><label class="small">パスワード(6文字以上)</label><input id="aPw" type="password" autocomplete="${reg ? "new-password" : "current-password"}"></div>
+    <div class="formRow"><label class="small">ログインID(半角英数字と _ 、3〜16文字)</label><input id="aId" autocomplete="username" maxlength="16" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email" placeholder="例: keiichi_881"></div>
+    <div class="formRow"><label class="small">パスワード(6文字以上)</label><input id="aPw" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="${reg ? "new-password" : "current-password"}">
+      <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;margin-top:6px"><input type="checkbox" id="aShow" style="width:auto"> パスワードを表示</label></div>
     ${reg ? `<div class="formRow"><label class="small">表示名(テーブルやランキングに出る名前。あとで変えられます)</label><input id="aDisp" maxlength="12" value="${esc($("name").value || "")}"></div>` : ""}
     <div class="row"><button id="aGo2">${reg ? "登録する" : "ログイン"}</button></div>
     <p class="note">${reg ? "ログインIDはあとから変えられません。パスワードを忘れると戻せないので、メモしておいてください。" : "まだの人は「新規登録」から。"}</p>`);
+  $("aShow").onchange = () => { $("aPw").type = $("aShow").checked ? "text" : "password"; };
   $("aGo2").onclick = async () => {
     const r = await send(mode, { loginId: $("aId").value, password: $("aPw").value, display: reg ? $("aDisp").value : undefined });
     if (r.error) return;
     store.set("token", r.token); me_user = r.user;
-    closeModal(); renderAcct(); toast(`${r.user.display} でログインしました`);
+    closeModal(); renderAcct();
+    if (reg) {
+      // 登録した直後に、ログインIDをはっきり見せる
+      openModal("regDone", "登録しました", `
+        <p style="font-size:14px;margin:4px 0 8px">次からは、このログインIDでログインします。</p>
+        <div style="background:rgba(255,255,255,.06);border:2px solid var(--gold);border-radius:14px;padding:14px;text-align:center">
+          <div class="meta">ログインID</div><div style="font-size:24px;font-weight:900;letter-spacing:1px">${esc(r.user.id)}</div>
+          <div class="meta" style="margin-top:6px">表示名: ${esc(r.user.display)}(テーブルに出る名前で、ログインには使いません)</div></div>
+        <p class="note">ログインIDとパスワードは、スクリーンショットやメモで保存しておいてください。</p>
+        <div class="row"><button id="regOk">OK</button></div>`);
+      $("regOk").onclick = closeModal;
+    } else toast(`${r.user.display} でログインしました`);
     if (room) { const j = await send("join", { code: room, playerId }); if (!j.error) enterRoom(j.code, j.needBuyin); }
   };
 }
@@ -1084,7 +1097,7 @@ function showResult(sum, ctx = {}) {
   const rows = sum.players.map((p, i) => `<tr class="${p.isMe ? "me" : ""}">
     <td style="text-align:left;color:${i === 0 ? "var(--gold)" : "var(--muted)"};font-weight:900">${i + 1}</td>
     <td style="text-align:left;font-weight:700">${esc(p.name)}${p.isMe ? "(あなた)" : ""}
-      ${p.isDev ? `<span style="display:block;font-size:10px;font-weight:400;color:#f0b35a">開発者${p.notPlaying ? "・不参加" : ""}</span>` : p.seated ? "" : ' <span class="meta" style="font-size:10px;font-weight:400">退席</span>'}</td>
+      ${p.isDev && p.notPlaying ? `<span style="display:block;font-size:10px;font-weight:400;color:#f0b35a">不参加</span>` : p.isDev || p.seated ? "" : ' <span class="meta" style="font-size:10px;font-weight:400">退席</span>'}</td>
     <td>${fmtN(p.bought)}</td><td>${fmtN(p.chips)}</td>
     ${F ? `<td style="color:${p.fee > 0 ? "var(--green)" : "#f0b35a"};font-weight:700">${p.fee ? signN(p.fee) : "0"}</td>` : ""}
     <td class="${netCls(p.net)}">${signN(p.net)}</td></tr>`).join("");
@@ -1096,10 +1109,11 @@ function showResult(sum, ctx = {}) {
     <div style="text-align:center"><span class="badge2 ${sum.endedAt ? "done" : "live"}" style="${sum.endedAt ? "background:var(--gold);color:#0d1f17" : ""}">${sum.endedAt ? "ゲーム終了" : "進行中"}</span>
       <div class="meta" style="margin-top:6px">${fmtDate(sum.startedAt)} ${fmtTime(sum.startedAt)}〜${sum.endedAt ? fmtTime(sum.endedAt) : ""} ・ 部屋 ${esc(ctx.room || "")}</div></div>
     <div class="statGrid"><div><small>時間</small>${fmtDur(sum.startedAt, sum.endedAt)}</div><div><small>ハンド</small>${sum.hands}</div><div><small>ブラインド</small>${sum.sb}/${sum.bb}</div></div>
-    ${sum.endReason === "time" ? `<p class="note" style="text-align:center;color:#ffcc80">開始から12時間たったため、自動で終了しました</p>` : ""}
+    ${{ time: "開始から12時間たったため、自動で終了しました", empty: "全員が退席したため、自動で終了しました", admin: "開発者が終了しました" }[sum.endReason]
+      ? `<p class="note" style="text-align:center;color:#ffcc80">${{ time: "開始から12時間たったため、自動で終了しました", empty: "全員が退席したため、自動で終了しました", admin: "開発者が終了しました" }[sum.endReason]}</p>` : ""}
     <div style="overflow-x:auto"><table class="lb" style="font-size:13px"><tr><th style="text-align:left">#</th><th style="text-align:left">名前</th><th>購入額</th><th>最終</th>${F ? `<th style="color:#f0b35a">手数料</th>` : ""}<th>収支</th></tr>${rows}</table></div>
     ${F ? `<div style="background:rgba(240,179,90,.1);border:1px solid rgba(240,179,90,.45);border-radius:12px;padding:10px 12px;font-size:12px;line-height:1.6;margin-top:10px">
-      ゲーム手数料 <b>1人${fmtN(F.amount)}</b> × ${F.count}人 = <b style="color:#f0b35a">${fmtN(F.total)}</b><br><span class="meta">開発者(${esc(F.receiverName)})の収支に入りました</span></div>` : ""}
+      ゲーム手数料 <b>1人${fmtN(F.amount)}</b> × ${F.count}人 = <b style="color:#f0b35a">${fmtN(F.total)}</b><br><span class="meta">${esc(F.receiverName)} の収支に入りました</span></div>` : ""}
     <p class="note">収支 = 最終チップ − 購入額(バイインとアドオンの合計)${F ? " ± 手数料" : ""}。全員の収支の合計は0になります。</p>
     ${hl.length ? `<div style="font-weight:700;font-size:13px;margin-top:6px">このゲームのハイライト</div>
       ${hl.map((x) => `<button class="hl" data-no="${x.no}"><span class="playDot">${PLAY_SVG}</span><span style="flex:1;font-size:13px">${x.t}<br><span class="meta" style="font-size:11px">${esc(x.sub)}</span></span></button>`).join("")}` : ""}
@@ -1121,6 +1135,13 @@ async function showAdmin() {
       <div class="meta">受け取った手数料の合計(${esc(r.fee.receiverName || r.fee.receiverId || "")})</div>
       <div style="font-size:30px;font-weight:900;color:var(--gold)">${fmtN(all)}</div>
       <div class="meta">今月 ${signN(mon)} ・ ${r.receipts.length}ゲーム</div></div>
+    <h4 style="margin:16px 0 4px">進行中のゲーム</h4>
+    <div id="admPlaying"><p class="note">読み込み中…</p></div>
+    <h4 style="margin:16px 0 4px">パスワードの再設定</h4>
+    <p class="note" style="margin-top:0">パスワードを忘れた人のために、新しいパスワードを設定します。</p>
+    <div class="setRow"><label>ログインID</label><input id="rpId" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email"></div>
+    <div class="setRow"><label>新しいパスワード</label><input id="rpPw" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="6文字以上"></div>
+    <div class="row"><button class="ghost" id="rpGo">再設定する</button></div>
     <h4 style="margin:16px 0 4px">ゲーム手数料</h4>
     <div class="setRow"><label>手数料</label><select id="feeOn"><option value="1" ${r.fee.enabled ? "selected" : ""}>あり</option><option value="0" ${r.fee.enabled ? "" : "selected"}>なし</option></select></div>
     <div class="setRow"><label>1人あたり</label><input id="feeAmt" type="number" min="0" value="${r.fee.amount}"></div>
@@ -1130,10 +1151,40 @@ async function showAdmin() {
     ${r.receipts.length ? r.receipts.map((x) => `<div style="display:flex;gap:8px;padding:7px 0;border-bottom:1px solid #2c4537;font-size:12px">
       <span class="meta" style="width:80px">${fmtDate(x.endedAt)} ${fmtTime(x.endedAt)}</span><span style="flex:1">部屋 ${esc(x.room)}(${x.count}人 × ${fmtN(x.amount)})</span><b class="plus">+${fmtN(x.total)}</b></div>`).join("")
       : `<p class="note">まだありません</p>`}`;
+  $("rpGo").onclick = async () => {
+    const id = $("rpId").value.trim(), pw = $("rpPw").value;
+    if (!id || !pw) return toast("ログインIDと新しいパスワードを入れてください");
+    if (!confirm(`${id} のパスワードを再設定しますか？`)) return;
+    const x = await send("adminResetPassword", { loginId: id, password: pw });
+    if (!x.error) { toast(`${x.display}(${x.id})のパスワードを再設定しました`); $("rpPw").value = ""; }
+  };
+  loadAdminPlaying();
   $("feeSave").onclick = async () => {
     const s2 = await send("adminSetFee", { enabled: $("feeOn").value === "1", amount: $("feeAmt").value });
     if (!s2.error) toast("手数料の設定を保存しました");
   };
+}
+
+async function loadAdminPlaying() {
+  const r = await send("adminPlaying");
+  const box = $("admPlaying");
+  if (!box || r.error) return;
+  box.innerHTML = r.games.length ? r.games.map((g) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #2c4537;font-size:12px">
+      <span style="flex:1">部屋 <b>${esc(g.room)}</b> ・ ${fmtDate(g.startedAt)} ${fmtTime(g.startedAt)}〜<br><span class="meta">${g.hands}ハンド ・ 参加${g.players}人 ・ いま座っている人 ${g.seated}人</span></span>
+      <button class="ghost" data-join="${esc(g.room)}" style="padding:6px 10px;font-size:12px">入る</button>
+      <button class="red" data-end="${esc(g.id)}" style="padding:6px 10px;font-size:12px">終了</button></div>`).join("")
+    : `<p class="note">進行中のゲームはありません</p>`;
+  box.querySelectorAll("[data-end]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("このゲームを終了しますか？\nハンドの途中なら、そのハンドが終わった時点で終了します")) return;
+    const x = await send("adminEndGame", { gameId: b.dataset.end });
+    if (!x.error) { toast(x.requested ? "このハンドが終わったら終了します" : "ゲームを終了しました"); loadAdminPlaying(); }
+  }));
+  box.querySelectorAll("[data-join]").forEach((b) => (b.onclick = () => joinRoomCode(b.dataset.join)));
+}
+async function joinRoomCode(code) {
+  const name = getName(); if (!name) { closeModal(); return; }
+  const r = await send("join", { code, name, playerId });
+  if (!r.error) { closeModal(); enterRoom(r.code, r.needBuyin); }
 }
 
 // ================= 過去のゲーム =================
@@ -1158,11 +1209,12 @@ async function showGames() {
         <div class="t2"><span>${GAME_SHORT[g.summary.game] || ""} ${g.summary.sb}/${g.summary.bb} ・ ${g.summary.players.length}人 ・ ${g.summary.hands}ハンド</span>
           <b class="${netCls(g.myNet || 0)}" style="font-size:14px">${g.myNet === null ? "" : signN(g.myNet)}</b></div>
         ${top ? `<div class="meta" style="font-size:11px;margin-top:4px">1位 ${esc(top.name)} ${signN(top.net)}</div>` : ""}
-      </button>`;
+      </button>${live ? `<div class="row" style="margin:-4px 0 10px"><button class="ghost" data-join="${esc(g.room)}" style="padding:8px;font-size:13px">この部屋に入る(部屋 ${esc(g.room)})</button></div>` : ""}`;
     }).join("")}
     <p class="note" style="text-align:center">ゲームを押すと、ハンド履歴と結果を見られます(直近50ゲーム)</p>`
     : `<p class="note">まだゲームの記録がありません。1ハンド以上遊ぶと、ここに残ります。${me_user ? "" : "<br>ログインすると、スマホとPCのどちらからでも同じ記録が見られます。"}</p>`);
   $("sheetBody").querySelectorAll(".gameCard").forEach((b) => (b.onclick = () => showHands(b.dataset.id)));
+  $("sheetBody").querySelectorAll("[data-join]").forEach((b) => (b.onclick = () => joinRoomCode(b.dataset.join)));
 }
 
 // ================= ハンド履歴(一覧) =================
