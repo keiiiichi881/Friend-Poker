@@ -17,6 +17,9 @@ function memoryStore() {
 
     async saveGame(g) { games.set(g.id, clone(g)); },
     async getGame(id) { const g = games.get(id); return g ? clone(g) : null; },
+    async listPlayingGames(limit = 50) {
+      return [...games.values()].filter((g) => g.status !== "ended").sort((a, b) => b.startedAt - a.startedAt).slice(0, limit).map(clone);
+    },
     async listGames(playerId, limit = 50) {
       return [...games.values()].filter((g) => g.players.includes(playerId))
         .sort((a, b) => b.startedAt - a.startedAt).slice(0, limit).map(clone);
@@ -140,6 +143,11 @@ function postgresStore(url) {
         (EXTRACT(EPOCH FROM ended_at) * 1000)::BIGINT AS "endedAt", players, summary FROM poker_games WHERE id = $1`, [id]);
       const g = r.rows[0];
       return g ? { ...g, startedAt: Number(g.startedAt), endedAt: g.endedAt === null ? null : Number(g.endedAt) } : null;
+    },
+    async listPlayingGames(limit = 50) {
+      const r = await q(`SELECT id, room, status, (EXTRACT(EPOCH FROM started_at) * 1000)::BIGINT AS "startedAt",
+        players, summary FROM poker_games WHERE status <> 'ended' ORDER BY started_at DESC LIMIT $1`, [limit]);
+      return r.rows.map((g) => ({ ...g, startedAt: Number(g.startedAt) }));
     },
     async listGames(playerId, limit = 50) {
       const r = await q(`SELECT id, room, status, (EXTRACT(EPOCH FROM started_at) * 1000)::BIGINT AS "startedAt",

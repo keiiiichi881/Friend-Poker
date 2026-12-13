@@ -367,8 +367,13 @@ class Table {
   }
 
   // ---------- ホスト操作 ----------
+  // ホスト、または開発者(ADMIN_IDS)だけが操作できる
+  canManage(playerId) {
+    return playerId === this.hostId || !!(this.opts.isAdmin && this.opts.isAdmin(playerId));
+  }
+
   requireHost(playerId) {
-    if (playerId !== this.hostId) throw new Error("ホストだけが操作できます");
+    if (!this.canManage(playerId)) throw new Error("ホストだけが操作できます");
   }
 
   updateSettings(playerId, input) {
@@ -1283,7 +1288,8 @@ class Table {
       level: this.level + 1,
       nextLevelAt: s.levelMinutes > 0 && this.levelStartedAt ? this.levelStartedAt + s.levelMinutes * 60000 : 0,
       settings: s,
-      isHost: playerId === this.hostId,
+      isHost: this.canManage(playerId),
+      isRealHost: playerId === this.hostId,
       hostName: (this.seats.find((p) => p && p.id === this.hostId) || {}).name || "",
       paused: this.paused,
       mySeat: me,

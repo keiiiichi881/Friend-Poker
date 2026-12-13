@@ -18,6 +18,9 @@ function checkPassword(password, user) {
   const { hash } = hashPassword(password, user.salt);
   return crypto.timingSafeEqual(Buffer.from(hash, "hex"), Buffer.from(user.hash, "hex"));
 }
+// スマホで起きやすい入力のずれをそろえる(全角→半角、前後の空白、大文字)
+const normId = (v) => String(v || "").normalize("NFKC").trim().toLowerCase();
+const normPw = (v) => String(v || "").normalize("NFKC").trim();
 // 日本時間の日付 (YYYY-MM-DD)
 const jstDay = (t = Date.now()) => new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10);
 
@@ -58,7 +61,7 @@ function createServer(opts = {}) {
       }
     } catch (e) { console.error("手数料設定の読み込みエラー:", e.message); }
   })();
-  const tableOpts = { ...(opts.table || {}), getFee: () => fee };
+  const tableOpts = { ...(opts.table || {}), getFee: () => fee, isAdmin: (pid) => typeof pid === "string" && pid.startsWith("u:") && adminIds.includes(pid.slice(2)) };
 
   // 画面ファイル(index.html)の場所を探す
   const indexFile = ["public/index.html", "Public/index.html", "index.html", "public/public/index.html"]
@@ -136,7 +139,9 @@ function createServer(opts = {}) {
       loading.set(code, (async () => {
         const snap = await store.load(code);
         if (!snap || rooms.has(code)) return rooms.get(code) || null;
-        return attach(code, Table.fromSnapshot(snap, tableOpts));
+        const room = attach(code, Table.fromSnapshot(snap, tableOpts));
+        room.table.checkTimeLimit();
+        return room;
       })().finally(() => loading.delete(code)));
     }
     return loading.get(code);
@@ -191,9 +196,9 @@ function createServer(opts = {}) {
     }
     socket.on("register", guard(async (d) => {
       limitAttempts();
-      const id = String(d.loginId || "").trim().toLowerCase();
+      const id = normId(d.loginId);
       if (!ID_RE.test(id)) throw new Error("ログインIDは半角英数字と _ で3〜16文字にしてください");
-      const password = String(d.password || "");
+      const password = normPw(d.password);
       if (password.length < 6) throw new Error("パスワードは6文字以上にしてください");
       const display = cleanName(d.display);
       await store.createUser({ id, display, ...hashPassword(password) });
@@ -202,9 +207,18 @@ function createServer(opts = {}) {
     }));
     socket.on("login", guard(async (d) => {
       limitAttempts();
-      const id = String(d.loginId || "").trim().toLowerCase();
+      const id = normId(d.loginId);
       const u = await store.getUser(id);
-      if (!u || !checkPassword(String(d.password || ""), u)) throw new Error("ログインIDかパスワードが違います");
+      // どちらが違うのかを分けて伝える(原因がわかるように)。サーバーのログにも残す(パスワードは残さない)
+      if (!u) {
+        console.log(`ログイン失敗: ID「${id}」は登録されていません`);
+        throw new Error(`ログインID「${id}」は登録されていません。表示名ではなく、登録したときのログインIDを入れてください`);
+      }
+      const raw = String(d.password || "");
+      if (!checkPassword(raw, u) && !checkPassword(normPw(raw), u)) {
+        console.log(`ログイン失敗: ID「${id}」のパスワードが違います`);
+        throw new Error("パスワードが違います");
+      }
       return startSession(u);
     }));
     socket.on("auth", guard(async (d) => {
@@ -225,6 +239,46 @@ function createServer(opts = {}) {
       const receipts = games.filter((g) => g.status === "ended" && g.summary && g.summary.fee)
         .map((g) => ({ room: g.room, endedAt: g.endedAt || g.startedAt, count: g.summary.fee.count, amount: g.summary.fee.amount, total: g.summary.fee.total }));
       return { fee: { enabled: fee.enabled, amount: fee.amount, receiverName: fee.receiverName, receiverId: fee.receiverId }, receipts };
+    }));
+    socket.on("adminPlaying", guard(async () => {
+      if (!isAdmin(user)) throw new Error("開発者だけが使えます");
+      const list = await store.listPlayingGames(50);
+      return {
+        games: list.map((g) => {
+          const live = rooms.get(g.room);
+          return {
+            id: g.id, room: g.room, startedAt: g.startedAt, hands: (g.summary && g.summary.hands) || 0,
+            players: g.summary ? g.summary.players.length : 0,
+            seated: live && live.table.gameId === g.id ? live.table.seats.filter(Boolean).length : 0,
+          };
+        }),
+      };
+    }));
+    socket.on("adminEndGame", guard(async (d) => {
+      if (!isAdmin(user)) throw new Error("開発者だけが使えます");
+      const g = await store.getGame(String(d.gameId || ""));
+      if (!g) throw new Error("ゲームが見つかりません");
+      if (g.status === "ended") return { done: true };
+      const room = await getRoom(g.room);
+      if (room && room.table.gameId === g.id && !room.table.ended) {
+        room.table.endReason = room.table.endReason || "admin";
+        room.table.endGame("u:" + user.id);
+        return { done: !room.table.endRequested, requested: !!room.table.endRequested };
+      }
+      // 部屋がもう残っていない場合は、記録だけ終了にする
+      await store.saveGame({ ...g, status: "ended", endedAt: Date.now() });
+      return { done: true };
+    }));
+    socket.on("adminResetPassword", guard(async (d) => {
+      if (!isAdmin(user)) throw new Error("開発者だけが使えます");
+      const id = normId(d.loginId);
+      const u = await store.getUser(id);
+      if (!u) throw new Error(`ログインID「${id}」は登録されていません`);
+      const password = normPw(d.password);
+      if (password.length < 6) throw new Error("パスワードは6文字以上にしてください");
+      const h = hashPassword(password);
+      await store.setPassword(id, h.hash, h.salt);
+      return { id, display: u.display };
     }));
     socket.on("adminSetFee", guard(async (d) => {
       if (!isAdmin(user)) throw new Error("開発者だけが使えます");
@@ -270,6 +324,8 @@ function createServer(opts = {}) {
         t.sit(playerId, name, buyin);
         t.seats[t.findSeat(playerId)].connected = true;
       }
+      // ホストが誰もいない部屋(全員が抜けた部屋など)は、入った人がホストになる
+      if (!t.hostId) { t.hostId = playerId; t.addLog(`${name} がホストになりました`); }
       room.sockets.set(socket.id, playerId);
       room.emptySince = 0;
       socket.join(code);
@@ -431,6 +487,13 @@ function createServer(opts = {}) {
   const sweeper = setInterval(() => {
     for (const [code, room] of rooms) {
       if (room.emptySince && Date.now() - room.emptySince > 30 * 60 * 1000 && !room.table.isBetting()) {
+        // 全員が席を離れたまま30分たったゲームは、自動で終了する(進行中のまま残らないように)
+        const t = room.table;
+        if (!t.ended && t.handNo > 0 && !t.seats.some((p) => p)) {
+          t.endReason = "empty";
+          t.addLog("全員が退席したため、ゲームを終了しました");
+          t.finalizeGame();
+        }
         clearTimeout(room.saveTimer);
         store.save(code, room.table.toSnapshot()).catch(() => {});
         room.table.destroy();
