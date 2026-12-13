@@ -509,6 +509,7 @@ class Table {
     clearTimeout(this.runoutTimer);
     clearTimeout(this.ritTimer);
     this.lastResult = null;
+    this.refunded = 0;
     for (const p of this.seats) {
       if (!p) continue;
       Object.assign(p, { hand: [], bet: 0, totalBet: 0, folded: false, allIn: false, acted: false, lastAction: null });
@@ -846,7 +847,11 @@ class Table {
     }
     let rest = 0;
     for (const p of contributors) rest += Math.max(0, p.totalBet - prev);
-    if (rest > 0 && pots.length) pots[pots.length - 1].amount += rest;
+    // 降りた人が出しすぎていた分は、勝負になったポット(参加資格が2人以上)の最後に入れる
+    if (rest > 0 && pots.length) {
+      const contested = pots.filter((x) => x.eligible.length > 1);
+      (contested.length ? contested[contested.length - 1] : pots[pots.length - 1]).amount += rest;
+    }
     return pots;
   }
 
@@ -858,7 +863,17 @@ class Table {
     this.equity = null;
     const alive = this.alive();
     const boards = this.board2 ? [this.board, this.board2] : [this.board];
-    const pots = this.buildPots();
+    const allPots = this.buildPots();
+    // 相手がコールしきれなかった分(参加資格が1人だけのポット)は「返却」。勝ちには数えない
+    const refunds = new Map();
+    for (const pot of allPots.filter((x) => x.eligible.length === 1)) {
+      const p = pot.eligible[0];
+      p.chips += pot.amount;
+      refunds.set(p, (refunds.get(p) || 0) + pot.amount);
+    }
+    for (const [p, amount] of refunds) this.addLog(`${p.name} にコールされなかった ${amount} を返却`);
+    this.refunded = [...refunds.values()].reduce((a, x) => a + x, 0);
+    const pots = allPots.filter((x) => x.eligible.length > 1);
     const won = new Map();
     const winners = [];
     boards.forEach((board, r) => {
@@ -911,7 +926,14 @@ class Table {
   }
 
   applySevenDeuce(bluff) {
-    if (!this.settings.sevenDeuce || this.game !== "nlh" || !this.lastResult || !this.cur) return;
+    if (!this.lastResult || !this.cur) return;
+    // 7-2で勝ったのに対象外のときは、理由をログに残す(あとで確認できるように)
+    const sdWinners = this.lastResult.winSeats.map((ws) => this.seats[ws]).filter((w) => w && w.hand && w.hand.length === 2 && w.hand.map((c) => c[0]).sort().join("") === "27");
+    if (!this.settings.sevenDeuce || this.game !== "nlh") {
+      if (sdWinners.length) this.addLog(`(7-2で勝ちましたが、27ゲームは${this.game !== "nlh" ? "ホールデムだけが対象です" : "オフになっています"})`);
+      return;
+    }
+    for (const w of sdWinners) if (!Table.isSevenDeuce(w.hand)) this.addLog(`(${w.name} の 7-2 は同じスートなので、27ゲームの対象外です)`);
     const each = this.settings.sdBB * this.bb;
     const results = [];
     for (const ws of this.lastResult.winSeats) {
@@ -972,7 +994,7 @@ class Table {
           if (p.tbCards < st.tbCards) p.tbCards++;
         }
       }
-      const pot = this.potTotal();
+      const pot = this.potTotal() - (this.refunded || 0);
       const top = this.lastResult.winners[0];
       if (top && (!this.highlights.maxPot || pot > this.highlights.maxPot.amount)) {
         this.highlights.maxPot = { no: this.handNo, name: top.name, amount: pot, handName: top.handName || null };
