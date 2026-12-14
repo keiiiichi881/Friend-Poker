@@ -222,6 +222,13 @@
   .chipBet::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px;
     background: radial-gradient(circle, #fff 0 25%, var(--gold) 26% 100%); }
   .chipBet.pop { animation: chipPop .35s ease-out; }
+  #fx { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
+  #fx .chipBet { transition: left .45s cubic-bezier(.5,0,.3,1), top .45s cubic-bezier(.5,0,.3,1), opacity .2s; }
+  #fx .chipBet.win { border-color: #7df0a8; }
+  #pot.glow { animation: potGlow .8s ease-out; }
+  @keyframes potGlow { 0% { text-shadow: 0 0 0 transparent; transform: scale(1); } 30% { text-shadow: 0 0 14px #ffd76a; transform: scale(1.15); } 100% { text-shadow: 0 0 0 transparent; transform: scale(1); } }
+  .potPlus { position: absolute; transform: translate(-50%,0); color: #7df0a8; font-weight: 800; font-size: 13px; animation: potPlus 1.1s ease-out forwards; }
+  @keyframes potPlus { 0% { opacity: 0; margin-top: 4px; } 20% { opacity: 1; } 100% { opacity: 0; margin-top: -14px; } }
   @keyframes chipPop { 0% { transform: translate(-50%,-50%) scale(1.7); } 100% { transform: translate(-50%,-50%) scale(1); } }
   .act { display: inline-block; font-size: 11px; font-weight: 800; border-radius: 8px; padding: 0 7px; white-space: nowrap; }
   .act.agg { background: #c2410c; color: #fff; }
@@ -410,6 +417,7 @@
       <div id="paused"></div>
     </div>
     <div id="seats"></div>
+    <div id="fx"></div>
     <div id="endPanel" class="hidden"></div>
     <div id="lastBar" class="hidden">このハンドで最後です(ホストがゲーム終了を選びました)</div>
     <div class="floatBtns" style="left:8px"><button class="icon" id="addonBtn">＋チップ</button><button class="icon" id="sitBtn2">☕ 離席</button></div>
@@ -692,6 +700,103 @@ function isLead(s, i) {
   const vals = s.seats.map((p) => (p && p.equity !== null && p.equity !== undefined ? p.equity : -1));
   return vals[i] >= 0 && vals[i] === Math.max(...vals);
 }
+// ===== ベットをポットへ集める演出 =====
+// 中央のポットは「前の周回までに集まった額」だけを出し、ベットがそろったらチップを中央へ動かして足す
+function setPotText(v) { PotFx.shown = v; $("pot").textContent = v > 0 ? `ポット ${v}` : ""; }
+function potTarget(s) { return Math.max(0, s.pot - s.seats.reduce((a, p) => a + (p ? p.bet : 0), 0) - PotFx.refunded); }
+function betXY(s, i) {
+  const n = s.seats.length, base = s.mySeat >= 0 ? s.mySeat : 0, k = (i - base + n) % n, pos = seatPos(k, n);
+  return { x: pos.x + (50 - pos.x) * 0.42, y: pos.y + (46 - pos.y) * 0.42, sx: pos.x, sy: pos.y };
+}
+function potCollectPlan(s, newHand) {
+  if (newHand || !prev || prev.handNo !== s.handNo) return null;
+  const gone = [];
+  // この周回で各席が出した額 = いまの合計 - 周回が始まる前の合計(コールした瞬間に次のカードへ進むので、前の画面のベット額は使わない)
+  s.seats.forEach((p, i) => {
+    const q = prev.seats[i];
+    if (!q || !(q.bet > 0 || (p && p.committed > q.committed))) return;
+    if (p && p.bet > 0) return; // まだ周回の途中
+    const amt = p && p.committed !== undefined && q.committed !== undefined ? p.committed - (q.committed - q.bet) : q.bet;
+    if (amt > 0) gone.push({ i, amt });
+  });
+  const newResult = !!(s.lastResult && !prev.lastResult);
+  if (!gone.length && !newResult) return null;
+  // コールされなかった分(一番大きいベットのうち、誰も合わせていない分)は本人へ戻す。フォールドで1人残ったときは全部ポットへ
+  const alive = s.seats.filter((p) => p && p.inHand && !p.folded).length;
+  let refund = null;
+  if (gone.length && alive >= 2) {
+    const sorted = gone.slice().sort((a, b) => b.amt - a.amt);
+    const ex = sorted[0].amt - (sorted[1] ? sorted[1].amt : 0);
+    if (ex > 0) { refund = { i: sorted[0].i, amt: ex }; sorted[0].amt -= ex; }
+  }
+  return { gone: gone.filter((g) => g.amt > 0), refund, newResult };
+}
+const PotFx = {
+  shown: 0, refunded: 0, busy: false, timers: [],
+  later(fn, ms) { this.timers.push(setTimeout(fn, ms)); },
+  cancel() { this.timers.forEach(clearTimeout); this.timers = []; this.busy = false; $("fx").innerHTML = ""; $("result").style.visibility = ""; },
+  potXY() {
+    const w = $("tableWrap").getBoundingClientRect(), r = $("pot").getBoundingClientRect();
+    if (!r.width) { const c = $("center").getBoundingClientRect(); return { x: (c.left + c.width / 2 - w.left) / w.width * 100, y: (c.top + c.height / 2 - w.top) / w.height * 100 }; }
+    return { x: (r.left + r.width / 2 - w.left) / w.width * 100, y: (r.top + r.height / 2 - w.top) / w.height * 100 };
+  },
+  fly(amt, from, to, cls = "") {
+    const el = document.createElement("div");
+    el.className = "chipBet " + cls; el.textContent = amt;
+    el.style.left = from.x + "%"; el.style.top = from.y + "%";
+    $("fx").appendChild(el);
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.left = to.x + "%"; el.style.top = to.y + "%"; }));
+    this.later(() => { el.style.opacity = "0"; }, 430);
+    this.later(() => el.remove(), 700);
+  },
+  countUp(from, to, ms) {
+    const t0 = performance.now();
+    const step = (t) => {
+      const f = Math.min(1, (t - t0) / ms);
+      setPotText(Math.round(from + (to - from) * (1 - Math.pow(1 - f, 2))));
+      if (f < 1 && this.busy) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    const pot = $("pot"); pot.classList.remove("glow"); void pot.offsetWidth; pot.classList.add("glow");
+    if (to > from) {
+      const pp = document.createElement("div"); const xy = this.potXY();
+      pp.className = "potPlus"; pp.textContent = `+${to - from}`; pp.style.left = xy.x + "%"; pp.style.top = `calc(${xy.y}% + 10px)`;
+      $("fx").appendChild(pp); this.later(() => pp.remove(), 1200);
+    }
+  },
+  run(plan, s) {
+    this.cancel(); this.busy = true;
+    const from = this.shown, potP = this.potXY();
+    let t = 0;
+    if (plan.gone.length || plan.refund) {
+      plan.gone.forEach((g) => this.fly(g.amt, betXY(s, g.i), potP));
+      if (plan.refund) {
+        const b = betXY(s, plan.refund.i);
+        this.fly(plan.refund.amt, b, { x: b.sx, y: b.sy });
+        this.refunded += plan.refund.amt;
+      }
+      if (typeof Sound !== "undefined" && Sound.chip) Sound.chip();
+      t = 460;
+    }
+    this.later(() => this.countUp(from, potTarget(state && state.handNo === s.handNo ? state : s), 380), t);
+    if (plan.newResult && s.lastResult) {
+      $("result").style.visibility = "hidden";
+      this.later(() => { $("result").style.visibility = ""; }, t + 1100);
+      // ポットから勝った人の席へ
+      this.later(() => {
+        for (const w of s.lastResult.winners) {
+          const i = s.seats.findIndex((p) => p && p.name === w.name);
+          if (i < 0) continue;
+          const b = betXY(s, i);
+          this.fly(`+${w.amount}`, this.potXY(), { x: b.sx, y: b.sy }, "win");
+        }
+      }, t + 700);
+      t += 700;
+    }
+    this.later(() => { this.busy = false; if (state) setPotText(potTarget(state)); }, t + 450);
+  },
+};
+
 function render() {
   const s = state; if (!s) return;
   const newHand = !prev || prev.handNo !== s.handNo;
@@ -703,9 +808,11 @@ function render() {
   const prevBoard2 = !newHand && prev && prev.board2 ? prev.board2.length : 0;
   const two = !!s.board2;
   $("boardWrap").classList.toggle("two", two);
-  $("board").innerHTML = (two ? `<span class="runLbl">1回目</span>` : "") + s.board.map((c, i) => cardHTML(c, i >= prevBoard ? "flip" : "")).join("");
+  const collect = potCollectPlan(s, newHand);
+  $("board").innerHTML = (two ? `<span class="runLbl">1回目</span>` : "") + s.board.map((c, i) => { const h = cardHTML(c, i >= prevBoard ? "flip" : ""); return collect && i >= prevBoard ? h.replace("<div ", '<div style="animation-delay:.6s" ') : h; }).join("");
   $("board2").innerHTML = two ? `<span class="runLbl">2回目</span>` + s.board2.map((c, i) => cardHTML(c, i >= prevBoard2 ? "flip" : "")).join("") : "";
-  $("pot").textContent = s.pot ? `ポット ${s.pot}` : "";
+  if (newHand) { PotFx.refunded = 0; PotFx.cancel(); }
+  if (!PotFx.busy && !collect) setPotText(potTarget(s));
   $("result").innerHTML = s.lastResult
     ? s.lastResult.winners.map((w) => `🏆 ${w.run ? w.run + "回目 " : ""}${esc(w.name)} +${w.amount}${w.handName ? "(" + w.handName + ")" : ""}`).join("<br>")
     : "";
@@ -778,6 +885,7 @@ function render() {
     </div>`;
   }
   $("seats").innerHTML = html + bets;
+  if (collect) PotFx.run(collect, s);
   const meSeat = s.mySeat >= 0 ? s.seats[s.mySeat] : null;
   const sb2 = $("sitBtn2");
   sb2.classList.toggle("hidden", !meSeat);
