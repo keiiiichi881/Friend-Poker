@@ -66,7 +66,8 @@
   .card::after { content: ""; position: absolute; inset: 3px; border: 1px solid rgba(201,164,61,.6); border-radius: 4px; pointer-events: none; }
   .card .ix { position: absolute; left: 3px; top: 3px; display: flex; flex-direction: column; align-items: center; font-size: 13px; font-weight: 900; z-index: 1; }
   .card .ix i { font-style: normal; font-size: 10px; margin-top: 1px; }
-  .card .ix.br { left: auto; top: auto; right: 3px; bottom: 3px; transform: rotate(180deg); }
+  .card .ix.br { display: none !important; } /* 逆さの数字は出さない(6と9の見間違い防止) */
+  .card .ix u { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px; }
   .card .pip { font-size: 22px; margin-top: 2px; }
   .card.red { color: #c62828; }
   .card.back { background: radial-gradient(circle, rgba(220,226,240,.5) 1px, transparent 1.4px) 0 0 / 6px 6px, #13285c; border: 2px solid #c9a43d; }
@@ -128,7 +129,8 @@
   #actions .row { margin-top: 0; }
   #raiseBox { margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   #presets { flex-basis: 100%; display: flex; gap: 6px; }
-  #presets button { flex: 1; }
+  #presets button { flex: 1; padding-left: 2px; padding-right: 2px; }
+  #presets .aiBtn { background: #7a1f2b; border: 1px solid #e05a6a; color: #fff; font-weight: 800; flex: 1.3; }
   #raiseBox .stepB { width: 42px; flex: none; font-size: 20px; padding: 4px 0; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
   #raiseBox input[type=number] { width: 70px; text-align: center; }
   #raiseBox input[type=range] { flex: 1; padding: 0; accent-color: var(--gold); }
@@ -681,7 +683,7 @@ socket.on("state", (s) => {
 const SUITS = { s: "♠", h: "♥", d: "♦", c: "♣" };
 function cardHTML(c, cls = "") {
   if (!c) return `<div class="card back ${cls}"></div>`;
-  const r = c[0] === "T" ? "10" : c[0];
+  const r = c[0] === "T" ? "10" : c[0] === "6" || c[0] === "9" ? `<u>${c[0]}</u>` : c[0];
   const red = c[1] === "h" || c[1] === "d";
   const su = SUITS[c[1]];
   return `<div class="card ${red ? "red" : ""} su-${c[1]} ${cls}"><span class="ix">${r}<i>${su}</i></span><span class="pip">${su}</span><span class="ix br">${r}<i>${su}</i></span></div>`;
@@ -994,11 +996,11 @@ function renderActions(s, me) {
     ${L.canRaise && L.maxRaiseTo > L.minRaiseTo ? `<div id="raiseBox">
       <input type="range" id="rr" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" step="1" value="${L.minRaiseTo}">
       <button class="ghost stepB" id="betMinus" aria-label="1BB減らす">−</button><input type="number" id="rn" min="${L.minRaiseTo}" max="${L.maxRaiseTo}" value="${L.minRaiseTo}"><button class="ghost stepB" id="betPlus" aria-label="1BB増やす">＋</button>
-      <div id="presets">${(s.board.length ? [[0.33, "33%"], [0.66, "66%"], [0.75, "75%"], [1, "ポット"]] : [[0.33, "33%"], [0.75, "75%"], [1, "ポット"]]).map(([f, t]) => `<button class="ghost" data-v="${clamp(s.currentBet + potAfterCall * f)}">${t}</button>`).join("")}</div>
+      <div id="presets">${(s.board.length ? [[0.33, "33%"], [0.66, "66%"], [0.75, "75%"], [1, "ポット"]] : [[0.33, "33%"], [0.75, "75%"], [1, "ポット"]]).map(([f, t]) => `<button class="ghost" data-v="${clamp(s.currentBet + potAfterCall * f)}">${t}</button>`).join("")}${L.allInTo && L.allInTo <= L.maxRaiseTo ? `<button class="aiBtn" data-v="${L.allInTo}">オールイン</button>` : ""}</div>
     </div>` : ""}
     <div class="row">
       <button class="red" id="foldBtn">フォールド</button>
-      <button class="ghost" id="ccBtn">${L.canCheck ? "チェック" : `コール ${L.toCall}`}</button>
+      <button class="ghost" id="ccBtn">${L.canCheck ? "チェック" : s.seats[s.mySeat] && L.toCall >= s.seats[s.mySeat].chips ? `オールイン ${L.toCall}` : `コール ${L.toCall}`}</button>
       ${L.canRaise ? `<button id="raiseBtn"></button>` : ""}
     </div>`;
   $("foldBtn").onclick = () => {
@@ -1126,6 +1128,18 @@ $("chatBtn").onclick = () => {
   const c = $("chat"); c.classList.toggle("hidden");
   if (!c.classList.contains("hidden")) { unread = 0; updBadge(); $("chatMsgs").scrollTop = 1e9; }
 };
+// チャットの外を押したら閉じる(その操作はほかのボタンに届かないようにする)
+let swallowClick = false;
+document.addEventListener("pointerdown", (e) => {
+  const c = $("chat");
+  if (c.classList.contains("hidden") || c.contains(e.target) || $("chatBtn").contains(e.target)) return;
+  c.classList.add("hidden");
+  swallowClick = true; setTimeout(() => { swallowClick = false; }, 600);
+  e.preventDefault(); e.stopPropagation();
+}, true);
+for (const ev of ["click", "touchstart", "touchend", "mousedown", "mouseup"]) {
+  document.addEventListener(ev, (e) => { if (swallowClick) { e.preventDefault(); e.stopPropagation(); if (ev === "click") swallowClick = false; } }, { capture: true, passive: false });
+}
 function updBadge() { const b = $("chatBadge"); b.textContent = unread; b.classList.toggle("hidden", !unread); }
 function addChat(m, live) {
   const div = document.createElement("div");
