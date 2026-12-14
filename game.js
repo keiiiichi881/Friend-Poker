@@ -1314,6 +1314,7 @@ class Table {
         name: p.name,
         chips: p.chips,
         bet: p.bet,
+        committed: p.totalBet || 0,
         folded: p.folded,
         allIn: p.allIn,
         inHand: p.inHand,
